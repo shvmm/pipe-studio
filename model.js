@@ -1,0 +1,777 @@
+(() => {
+  "use strict";
+
+  const math = {
+    add: (a, b) => a.map((value, i) => value + b[i]),
+    sub: (a, b) => a.map((value, i) => value - b[i]),
+    mul: (a, scalar) => a.map(value => value * scalar),
+    dot: (a, b) => a.reduce((sum, value, i) => sum + value * b[i], 0),
+    cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
+    length: a => Math.hypot(...a),
+  };
+  math.unit = a => math.mul(a, 1 / math.length(a));
+  math.lerp = (a, b, t) => math.add(math.mul(a, 1 - t), math.mul(b, t));
+  const { add, sub, mul, dot, cross, length, unit, lerp } = math;
+
+  const AXES = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+  const DIAGONALS = [[0, 1], [0, 2], [1, 2]].flatMap(([a, b]) => [1, -1].flatMap(first => [1, -1].map(second => {
+    const vector = [0, 0, 0];
+    vector[a] = first;
+    vector[b] = second;
+    return vector;
+  })));
+  const DIRECTIONS = [...AXES, ...DIAGONALS].map(vector => ({
+    key: vector.join(","),
+    label: vector.map((value, i) => value ? (value === 1 ? "+" : "−") + "XYZ"[i] : "").filter(Boolean).join(" "),
+    vector: unit(vector),
+  }));
+  const DIRECTION = Object.fromEntries(DIRECTIONS.map(dir => [dir.key, dir]));
+  const CONNECTIONS = { socket: "Socket", spigot: "Spigot", female: "Female thread", male: "Male thread" };
+  const SHAPES = {
+    coupler: "Coupler", elbow45: "45° elbow", elbow90: "90° elbow", tee: "Tee", cross: "Cross",
+    reducer: "Reducer", bend: "90° bend", crossover: "Crossover", cap: "Cap", threaded: "Threaded elbow", custom: "Custom junction",
+  };
+  const ATTACHMENT_SHAPES = { tap: "Tap", fixture: "Fixture" };
+  const ORIGIN = { key: "origin", point: [0, 0, 0], name: "Origin" };
+  const ORIGIN_DIRECTION = "1,0,0";
+  const TYPES = ["pipes", "fittings", "attachments"];
+  const PROJECT = "plumbing-project";
+  const SCHEMA = "plumbing-schema";
+  const VERSION = 2;
+  const PORT_SEPARATOR = "/";
+  const EPSILON = 1e-6;
+  const IDENTITY_ROTATION = Object.freeze([0, 0, 0, 1]);
+  const id = () => globalThis.crypto?.randomUUID?.() || Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12);
+  const clone = value => JSON.parse(JSON.stringify(value));
+  const key = (partId, portId) => partId + PORT_SEPARATOR + portId;
+  const anchorKey = (anchorId, portId) => "anchor" + PORT_SEPARATOR + key(anchorId, portId);
+  const mountKey = mount => mount.anchorId !== undefined ? anchorKey(mount.anchorId, mount.portId) : key(mount.partId, mount.portId);
+  const inletOf = part => part.kind === "pipe" ? "start" : part.inlet;
+  // Round half-millimeter ties away from zero so mirrored offsets stay mirrored.
+  const roundMm = value => {
+    const magnitude = Math.round(Math.abs(value) + 1e-9);
+    return magnitude && value < 0 ? -magnitude : magnitude;
+  };
+  const format = new Intl.NumberFormat("en", { maximumFractionDigits: 0 });
+  const number = value => format.format(roundMm(value));
+  const mm = value => number(value) + " mm";
+  const isId = value => typeof value === "string" && /^[a-zA-Z0-9_-]{1,90}$/.test(value);
+  const isText = (value, max) => typeof value === "string" && value.trim().length > 0 && value.length <= max;
+  const positiveMm = value => Number.isInteger(value) && value >= 1 && value <= 1e7;
+  const positionMm = value => Number.isInteger(value) && Math.abs(value) <= 1e7;
+  const has = (object, property) => Object.hasOwn(object, property);
+  const must = (condition, message) => { if (!condition) throw new Error(message); };
+
+  function basis(axis) {
+    const reference = Math.abs(axis[2]) > 0.99 ? [0, 1, 0] : [0, 0, 1];
+    const right = unit(cross(reference, axis));
+    return [axis, right, cross(axis, right)];
+  }
+
+  function rotation(from, to, steps) {
+    const local = basis(from);
+    const [axis, right, up] = basis(to);
+    const theta = steps * Math.PI / 4;
+    const s = Math.sin(theta);
+    const c = Math.cos(theta);
+    const rolledRight = add(mul(right, c), mul(up, s));
+    const rolledUp = add(mul(up, c), mul(right, -s));
+    return point => add(add(mul(axis, dot(point, local[0])), mul(rolledRight, dot(point, local[1]))), mul(rolledUp, dot(point, local[2])));
+  }
+
+  function rotateVector(quaternion, vector) {
+    const axis = quaternion.slice(0, 3);
+    const twiceCross = mul(cross(axis, vector), 2);
+    return add(add(vector, mul(twiceCross, quaternion[3])), cross(axis, twiceCross));
+  }
+
+  function composeRotation(left, right) {
+    const a = left.slice(0, 3), b = right.slice(0, 3);
+    const vector = add(add(mul(b, left[3]), mul(a, right[3])), cross(a, b));
+    return unit([...vector, left[3] * right[3] - dot(a, b)]);
+  }
+
+  function rotateStep(current, axis, sign) {
+    const step = [0, 0, 0, Math.cos(Math.PI / 8)];
+    step[axis] = sign * Math.sin(Math.PI / 8);
+    return composeRotation(step, current);
+  }
+
+  function isVector(value, size) {
+    return Array.isArray(value) && value.length === size && value.every(Number.isFinite);
+  }
+
+  function isUnitVector(value, size) {
+    return isVector(value, size) && Math.abs(length(value) - 1) < EPSILON;
+  }
+
+  function portDefinition(id, name, pipeId, direction, position, connection = "socket") {
+    return {
+      id, name, pipeId, direction, connection,
+      position: { unit: "diameters", coordinates: position },
+      depth: { unit: "percent", value: connection === "socket" ? 45 : 0 },
+    };
+  }
+
+  function templatePorts(shape, pipeId, secondSize = pipeId, tapId = "") {
+    const straight = (offset = 1.3) => [
+      portDefinition("in", "Inlet", pipeId, "-1,0,0", [-offset, 0, 0]),
+      portDefinition("out", "Outlet", secondSize, "1,0,0", [offset, 0, 0]),
+    ];
+    const elbow = (offset, x, y, direction = "0,1,0", connection = "socket") => [
+      portDefinition("in", "Inlet", pipeId, "-1,0,0", [-offset, 0, 0]),
+      portDefinition("out", "Outlet", secondSize, direction, [x, y, 0], connection),
+    ];
+    const branch = (portId, label, sign) => portDefinition(portId, label, secondSize, "0," + sign + ",0", [0, 1.55 * sign, 0]);
+    switch (shape) {
+      case "elbow45": return elbow(1.4, 0.99, 0.99, "1,1,0");
+      case "elbow90": return elbow(1.45, 0, 1.45);
+      case "bend": return elbow(3.7, 0, 3.7);
+      case "tee": return [...straight(1.5), branch("branch", "Branch", 1)];
+      case "cross": return [...straight(1.5), branch("branch", "Branch", 1), branch("branch-2", "Opposite branch", -1)];
+      case "cap": return [portDefinition("in", "Socket", pipeId, "-1,0,0", [-0.6, 0, 0])];
+      case "crossover": return straight(3.9);
+      case "threaded": {
+        const ports = elbow(1.55, 0, 1.5, "0,1,0", "female");
+        ports[1].name = "Threaded outlet";
+        if (tapId) ports[1].suggestedAttachmentId = tapId;
+        return ports;
+      }
+      default: return straight();
+    }
+  }
+
+  function starterSchema() {
+    const diameters = [20, 25, 32, 40, 50, 63];
+    const pipes = diameters.map(diameter => ({ id: "pipe-" + diameter, name: "Ø" + diameter + " mm pipe", diameter, stock: 3000, description: "" }));
+    const shapes = Object.keys(SHAPES).filter(shape => shape !== "custom");
+    const fittings = shapes.map(shape => {
+      const threaded = shape === "threaded";
+      const firstSize = threaded ? "pipe-20" : "pipe-32";
+      const secondSize = shape === "reducer" ? "pipe-20" : firstSize;
+      return {
+        id: "fitting-" + shape, name: SHAPES[shape], description: "",
+        category: threaded ? "specialized" : "fundamental",
+        shape, ports: templatePorts(shape, firstSize, secondSize, threaded ? "tap-20" : ""),
+      };
+    });
+    const attachments = [{
+      id: "tap-20", name: "Tap", description: "Fits the threaded elbow outlet.", pipeId: "pipe-20", connection: "male", shape: "tap",
+    }];
+    return { type: SCHEMA, version: VERSION, pipes, fittings, attachments };
+  }
+
+  function blankProject(name = "Untitled layout", schema = starterSchema()) {
+    return { type: PROJECT, version: VERSION, name, schema: clone(schema), layout: { anchors: [], parts: [], attachments: [] } };
+  }
+
+  function exampleProject() {
+    const project = blankProject("Utility room example");
+    const parts = project.layout.parts;
+    const pipe = (id, span, from, port = "end", diameter = 32) => parts.push({
+      id, kind: "pipe", entityId: "pipe-" + diameter, direction: ORIGIN_DIRECTION, roll: 0,
+      mount: from ? { partId: from, portId: port } : null, length: { mode: "span", value: span },
+    });
+    const fitting = (id, shape, from, port = "end", roll = 0) => parts.push({
+      id, kind: "fitting", entityId: "fitting-" + shape, inlet: "in",
+      mount: { partId: from, portId: port }, direction: ORIGIN_DIRECTION, roll,
+    });
+    pipe("p1", 950);
+    fitting("f1", "elbow90", "p1");
+    pipe("p2", 540, "f1", "out");
+    fitting("f2", "tee", "p2", "end", 2);
+    pipe("p3", 720, "f2", "out");
+    fitting("f3", "bend", "p3", "end", 0);
+    pipe("p4", 555, "f3", "out");
+    fitting("f4", "cap", "p4");
+    pipe("p5", 485, "f2", "branch");
+    fitting("f5", "reducer", "p5");
+    pipe("p6", 190, "f5", "out", 20);
+    fitting("f6", "threaded", "p6", "end", 2);
+    return project;
+  }
+
+  function compatible(first, second) {
+    if (first.diameter !== second.diameter) return false;
+    return (first.connection === "socket" && ["pipe", "spigot"].includes(second.connection)) ||
+      (second.connection === "socket" && ["pipe", "spigot"].includes(first.connection)) ||
+      (first.connection === "male" && second.connection === "female") ||
+      (second.connection === "male" && first.connection === "female");
+  }
+
+  function validateSchema(schema) {
+    must(schema && schema.type === SCHEMA && schema.version === VERSION, "This is not a supported plumbing schema file.");
+    const maps = {};
+    for (const type of TYPES) {
+      must(Array.isArray(schema[type]) && schema[type].length <= 2500, "Invalid catalog list for " + type + ".");
+      const list = schema[type];
+      maps[type] = new Map();
+      const names = new Set();
+      for (const item of list) {
+        must(item && isId(item.id) && isText(item.name, 72), "Each catalog entry needs a valid ID and name.");
+        const name = item.name.trim().toLocaleLowerCase();
+        must(!maps[type].has(item.id) && !names.has(name), "Duplicate catalog name or ID: " + item.name + ".");
+        must(typeof item.description === "string" && item.description.length <= 1000, item.name + " has invalid remarks.");
+        maps[type].set(item.id, item);
+        names.add(name);
+      }
+      for (const item of list) {
+        if (!item.parentId) continue;
+        let parent = item.parentId;
+        const seen = new Set([item.id]);
+        while (parent) {
+          must(maps[type].has(parent) && !seen.has(parent), item.name + " has an invalid catalog parent.");
+          seen.add(parent);
+          parent = maps[type].get(parent).parentId;
+        }
+      }
+    }
+    for (const pipe of schema.pipes) {
+      must(positiveMm(pipe.diameter) && positiveMm(pipe.stock), pipe.name + " needs a diameter and stock length in positive whole millimeters.");
+    }
+    for (const attachment of schema.attachments) {
+      must(maps.pipes.has(attachment.pipeId) && has(CONNECTIONS, attachment.connection) && has(ATTACHMENT_SHAPES, attachment.shape),
+        attachment.name + " needs a valid pipe size, connection and shape.");
+    }
+    for (const fitting of schema.fittings) {
+      must(["fundamental", "specialized"].includes(fitting.category) && has(SHAPES, fitting.shape), fitting.name + " has an invalid category or shape.");
+      must(Array.isArray(fitting.ports) && fitting.ports.length > 0 && fitting.ports.length <= 8, fitting.name + " needs between one and eight ports.");
+      const portIds = new Set();
+      for (const port of fitting.ports) {
+        const label = fitting.name + " · " + (port?.name || "port");
+        must(port && isId(port.id) && !portIds.has(port.id) && isText(port.name, 42), label + " needs a unique port ID and name.");
+        must(maps.pipes.has(port.pipeId) && has(DIRECTION, port.direction) && has(CONNECTIONS, port.connection), label + " has an invalid size, direction or connection.");
+        const position = port.position;
+        must(position && ["mm", "diameters"].includes(position.unit) && Array.isArray(position.coordinates) &&
+          position.coordinates.length === 3 && position.coordinates.every(v => Number.isFinite(v) && Math.abs(v) <= 1e5 &&
+            (position.unit === "diameters" || Number.isInteger(v))),
+          label + " needs valid X, Y and Z offsets. Fixed offsets must be in whole millimeters.");
+        const depth = port.depth;
+        must(depth && ["mm", "percent"].includes(depth.unit) && Number.isFinite(depth.value) && depth.value >= 0 && depth.value <= 1e5 &&
+          (depth.unit === "percent" || Number.isInteger(depth.value)),
+          label + " needs a nonnegative insertion depth. Fixed depths must be in whole millimeters.");
+        if (port.suggestedAttachmentId) {
+          const attachment = maps.attachments.get(port.suggestedAttachmentId);
+          must(attachment && compatible(
+            { connection: port.connection, diameter: maps.pipes.get(port.pipeId).diameter },
+            { connection: attachment.connection, diameter: maps.pipes.get(attachment.pipeId).diameter },
+          ), label + " has an incompatible suggested attachment.");
+        }
+        portIds.add(port.id);
+      }
+      if (["coupler", "reducer", "elbow45", "elbow90", "threaded", "bend", "crossover"].includes(fitting.shape)) {
+        must(fitting.ports.length >= 2, fitting.name + " needs at least two ports for this shape.");
+      }
+    }
+    return maps;
+  }
+
+  function readSchema(schema) {
+    if (schema?.type === SCHEMA && schema.version === 1) {
+      schema = { ...clone(schema), version: VERSION };
+      if (Array.isArray(schema.pipes)) {
+        for (const pipe of schema.pipes) {
+          if (!pipe) continue;
+          for (const field of ["diameter", "stock"]) {
+            if (Number.isFinite(pipe[field]) && pipe[field] > 0 && pipe[field] <= 1e7) {
+              pipe[field] = Math.max(1, roundMm(pipe[field]));
+            }
+          }
+        }
+      }
+      if (Array.isArray(schema.fittings)) {
+        for (const fitting of schema.fittings) {
+          if (!Array.isArray(fitting?.ports)) continue;
+          for (const port of fitting.ports) {
+            if (port?.position?.unit === "mm" && Array.isArray(port.position.coordinates)) {
+              port.position.coordinates = port.position.coordinates.map(value => Number.isFinite(value) ? roundMm(value) : value);
+            }
+            if (port?.depth?.unit === "mm" && Number.isFinite(port.depth.value) && port.depth.value >= 0) {
+              port.depth.value = roundMm(port.depth.value);
+            }
+          }
+        }
+      }
+    }
+    validateSchema(schema);
+    return schema;
+  }
+
+  function readProject(project) {
+    if (project?.type !== PROJECT || project.version !== 1) {
+      resolve(project);
+      return project;
+    }
+    const converted = { ...clone(project), version: VERSION, schema: readSchema(project.schema) };
+    resolve(converted, validateSchema(converted.schema), true);
+    return converted;
+  }
+
+  function portPositionMm(port, diameter) {
+    const factor = port.position.unit === "diameters" ? diameter : 1;
+    return port.position.coordinates.map(coordinate => roundMm(coordinate * factor));
+  }
+
+  function portDepthMm(port, diameter) {
+    if (port.connection !== "socket") return 0;
+    return roundMm(port.depth.value * (port.depth.unit === "percent" ? diameter / 100 : 1));
+  }
+
+  function localPorts(part, entity, maps) {
+    if (part.kind === "pipe") {
+      return ["start", "end"].map((portId, i) => ({
+        id: portId, name: i ? "End" : "Start", diameter: entity.diameter, connection: "pipe", depth: 0,
+        vector: [i ? 1 : -1, 0, 0],
+      }));
+    }
+    return entity.ports.map(port => {
+      const diameter = maps.pipes.get(port.pipeId).diameter;
+      return {
+        ...port, diameter, vector: DIRECTION[port.direction].vector,
+        point: portPositionMm(port, diameter),
+        depth: portDepthMm(port, diameter),
+      };
+    });
+  }
+
+  function orientFitting(item, anchor, axis) {
+    const inlet = item.ports.find(port => port.id === item.part.inlet);
+    const rotate = rotation(mul(inlet.vector, -1), axis, item.part.roll);
+    const center = sub(anchor, rotate(inlet.point));
+    item.rotate = rotate;
+    item.center = center;
+    for (const port of item.ports) {
+      port.point = add(center, rotate(port.point));
+      // A snapped roll can produce a compound port direction. Connected parts follow that direction.
+      port.vector = unit(rotate(port.vector));
+    }
+  }
+
+  function resolveAnchor(definition, label) {
+    must(definition && isId(definition.id) && Array.isArray(definition.position) && definition.position.length === 3 &&
+      definition.position.every(positionMm),
+      label + " needs X, Y, and Z coordinates in whole millimeters.");
+    must(Array.isArray(definition.ports) && definition.ports.length > 0 && definition.ports.length <= 2000, label + " needs at least one start port.");
+    const anchor = { definition, label, point: definition.position, ports: [] };
+    const ids = new Set();
+    for (const [index, port] of definition.ports.entries()) {
+      const name = "Port " + (index + 1);
+      must(port && isId(port.id) && !ids.has(port.id), label + " has an invalid or duplicate port ID.");
+      must(Number.isInteger(port.separation) && port.separation >= 0 && port.separation <= 1e7,
+        label + " · " + name + " needs a separation of zero or more whole millimeters.");
+      must(has(DIRECTION, port.direction) && has(DIRECTION, port.offsetDirection), label + " · " + name + " needs two valid directions.");
+      ids.add(port.id);
+      anchor.ports.push({
+        id: port.id, name, anchor, key: anchorKey(definition.id, port.id), depth: 0,
+        direction: port.direction, vector: DIRECTION[port.direction].vector,
+        point: add(anchor.point, mul(DIRECTION[port.offsetDirection].vector, port.separation)),
+      });
+    }
+    return anchor;
+  }
+
+  function poseItem(item, pose, assigned) {
+    const rotate = vector => rotateVector(pose.rotation, vector);
+    const move = point => add(pose.position, rotate(point));
+    for (const port of item.ports) {
+      const attachment = assigned.get(port.key);
+      if (attachment) attachment.sideways = rotate(attachmentSide(port.vector));
+      port.localVector = port.vector;
+      port.vector = rotate(port.vector);
+      port.point = move(port.point);
+    }
+    if (item.rotate) {
+      const localRotation = item.rotate;
+      item.rotate = vector => rotate(localRotation(vector));
+      item.center = move(item.center);
+    }
+  }
+
+  function resolve(project, maps = validateSchema(project?.schema), migrateLengths = false) {
+    must(project?.type === PROJECT && project.version === VERSION && isText(project.name, 90), "This is not a supported layout project.");
+    const { anchors = [], parts, attachments } = project.layout || {};
+    must(Array.isArray(parts) && parts.length <= 2000 && Array.isArray(attachments) && attachments.length <= 2000 &&
+      Array.isArray(anchors) && anchors.length <= 2000, "Invalid project layout.");
+    const items = new Map();
+    const ports = new Map();
+    const startAnchors = new Map();
+    const links = new Map();
+    const assigned = new Map();
+    const poses = new Map();
+    const counts = { pipe: 0, fitting: 0 };
+    let originAvailable = true;
+    for (const [index, definition] of anchors.entries()) {
+      const anchor = resolveAnchor(definition, "Anchor " + (index + 1));
+      must(!startAnchors.has(definition.id), "A start anchor has a duplicate ID.");
+      startAnchors.set(definition.id, anchor);
+      for (const port of anchor.ports) ports.set(port.key, port);
+    }
+    for (const part of parts) {
+      must(part && isId(part.id) && !items.has(part.id) && ["pipe", "fitting"].includes(part.kind), "A placed component has an invalid or duplicate ID.");
+      const label = (part.kind === "pipe" ? "P" : "F") + String(++counts[part.kind]).padStart(2, "0");
+      const entity = maps[part.kind === "pipe" ? "pipes" : "fittings"].get(part.entityId);
+      must(entity, label + " refers to a catalog entry that is missing.");
+      must(has(DIRECTION, part.direction) && Number.isInteger(part.roll) && part.roll >= 0 && part.roll < 8, label + " has an invalid orientation.");
+      const item = { part, entity, label, ports: localPorts(part, entity, maps) };
+      items.set(part.id, item);
+      for (const port of item.ports) {
+        port.key = key(part.id, port.id);
+        port.item = item;
+        ports.set(port.key, port);
+      }
+      const inlet = ports.get(key(part.id, inletOf(part)));
+      must(inlet, label + " has no matching inlet on its catalog entry.");
+      item.inlet = inlet;
+      if (has(part, "freeStart")) {
+        const pose = part.freeStart;
+        must(part.mount === null && pose && isVector(pose.position, 3) &&
+          pose.position.every(value => Math.abs(value) <= Number.MAX_SAFE_INTEGER) &&
+          isUnitVector(pose.direction, 3) && isUnitVector(pose.rotation, 4), label + " has an invalid transform.");
+        poses.set(part.id, { position: pose.position, direction: unit(pose.direction), rotation: unit(pose.rotation) });
+        continue;
+      }
+      if (part.mount === null) {
+        must(originAvailable, "Place additional runs at an anchor or an existing port.");
+        originAvailable = false;
+        continue;
+      }
+      const mount = part.mount;
+      const usesAnchor = mount?.anchorId !== undefined;
+      must(mount && isId(mount.portId) && (usesAnchor ? isId(mount.anchorId) && mount.partId === undefined :
+        isId(mount.partId) && mount.partId !== part.id), label + " needs a parent connection.");
+      const parent = ports.get(mountKey(mount));
+      must(parent, label + " refers to an unavailable parent port.");
+      const parentLabel = (parent.anchor || parent.item).label + " · " + parent.name;
+      must(!links.has(parent.key), parentLabel + " is already in use.");
+      // The anchor reserves its own start port and leaves the pipe or fitting inlet open.
+      links.set(parent.key, inlet);
+      if (!usesAnchor) {
+        must(compatible(parent, inlet), parentLabel + " and " + label + " · " + inlet.name +
+          " have incompatible sizes or connections (" + mm(parent.diameter) + " and " + mm(inlet.diameter) + ").");
+        links.set(inlet.key, parent);
+      }
+    }
+
+    for (const attachment of attachments) {
+      const port = ports.get(key(attachment?.partId, attachment?.portId));
+      const entity = maps.attachments.get(attachment?.entityId);
+      must(port && entity && !links.has(port.key) && !assigned.has(port.key), "An attachment refers to a missing or occupied port or catalog entry.");
+      const diameter = maps.pipes.get(entity.pipeId).diameter;
+      must(compatible(port, { diameter, connection: entity.connection }), entity.name + " is incompatible with " + port.item.label + " · " + port.name + ".");
+      assigned.set(port.key, { port, entity, diameter });
+    }
+
+    for (const item of items.values()) {
+      const { part, label, entity } = item;
+      const parent = part.mount && ports.get(mountKey(part.mount));
+      const axis = parent?.vector || poses.get(part.id)?.direction || DIRECTION[part.direction].vector;
+      const anchor = parent ? parent.point : ORIGIN.point;
+      item.mountAxis = axis;
+      item.runRootId = parent?.item?.runRootId || part.id;
+      if (part.kind === "pipe") {
+        const [start, end] = item.ports;
+        item.startDepth = links.get(start.key)?.depth || 0;
+        item.endDepth = links.get(end.key)?.depth || 0;
+        const depth = item.startDepth + item.endDepth;
+        must(part.length && ["span", "cut"].includes(part.length.mode), label + " needs a length in whole millimeters.");
+        const exposed = part.length.mode === "span";
+        if (migrateLengths && Number.isFinite(part.length.value) && part.length.value > 0 && part.length.value <= 1e7) {
+          const minimum = exposed ? 1 : depth + 1;
+          const maximum = exposed ? entity.stock - depth : entity.stock;
+          const rounded = roundMm(part.length.value);
+          const fitted = Math.max(minimum, Math.min(rounded, maximum));
+          // Separate socket rounding can shift an existing cut right at the stock limit.
+          part.length.value = minimum <= maximum && Math.abs(fitted - part.length.value) <= 2 ? fitted : rounded;
+        }
+        must(positiveMm(part.length.value), label + " needs a positive length in whole millimeters.");
+        item.span = exposed ? part.length.value : part.length.value - depth;
+        item.cut = item.span + depth;
+        must(item.span >= 1, label + " needs at least 1 mm exposed after socket insertion (" + mm(depth) + ").");
+        must(item.cut <= entity.stock, label + " cut length " + mm(item.cut) + " exceeds " + entity.name + " stock (" + mm(entity.stock) + ").");
+        start.point = anchor;
+        end.point = add(anchor, mul(axis, item.span));
+        start.vector = mul(axis, -1);
+        end.vector = axis;
+      } else {
+        orientFitting(item, anchor, axis);
+      }
+    }
+    // Build socket connections in the run's original frame before rotating the assembly.
+    if (poses.size) {
+      for (const item of items.values()) {
+        const pose = poses.get(item.runRootId);
+        if (pose) poseItem(item, pose, assigned);
+      }
+    }
+    const open = [...ports.values()].filter(port => port.item && !links.has(port.key) && !assigned.has(port.key));
+    const starts = [...ports.values()].filter(port => port.anchor && !links.has(port.key));
+    const targets = [...(originAvailable ? [ORIGIN] : []), ...starts, ...open];
+    return { items, ports, links, assigned, open, targets, anchors: startAnchors, originAvailable, maps };
+  }
+
+  function transformProject(project, scene, partId, { scope, position, rotation }) {
+    must(isVector(position, 3) && position.every(positionMm), "Enter translation in whole millimeters.");
+    must(isUnitVector(rotation, 4), "Choose a valid rotation.");
+    const selected = scene.items.get(partId);
+    must(selected, "Select a pipe or fitting to transform.");
+    const runRoot = scene.items.get(selected.runRootId);
+    const root = scope === "branch" ? selected : runRoot;
+    const pivot = selected.inlet.point;
+    const upstream = root.part.mount?.partId && scene.ports.get(mountKey(root.part.mount));
+    const prior = runRoot.part.freeStart?.rotation || IDENTITY_ROTATION;
+    const freeStart = {
+      position: add(add(pivot, position), rotateVector(rotation, sub(root.inlet.point, pivot))),
+      direction: root.mountAxis,
+      rotation: composeRotation(rotation, prior),
+    };
+
+    const parts = project.layout.parts.map(part => {
+      const moved = part.id === root.part.id;
+      const adjusted = moved ? { ...part, mount: null, freeStart } : part;
+      if (!upstream || part.length?.mode !== "cut") return adjusted;
+      // Releasing a socket changes the cut length while leaving the exposed span in place.
+      const removedDepth = moved ? upstream.depth : part.id === upstream.item.part.id ? root.inlet.depth : 0;
+      return removedDepth ? { ...adjusted, length: { mode: "cut", value: part.length.value - removedDepth } } : adjusted;
+    });
+    return { ...project, layout: { ...project.layout, parts } };
+  }
+
+  function report(scene) {
+    const pipes = [];
+    const fittings = new Map();
+    const attachments = new Map();
+    let cut = 0;
+    let span = 0;
+    let stock = 0;
+    const increment = (collection, entity) => collection.set(entity.id, { entity, count: (collection.get(entity.id)?.count || 0) + 1 });
+    for (const item of scene.items.values()) {
+      if (item.part.kind === "pipe") {
+        pipes.push(item);
+        cut += item.cut;
+        span += item.span;
+        stock += item.entity.stock;
+      } else {
+        increment(fittings, item.entity);
+      }
+    }
+    for (const { entity } of scene.assigned.values()) increment(attachments, entity);
+    return { pipes, fittings: [...fittings.values()], attachments: [...attachments.values()], cut, span, stock,
+      pipeCount: pipes.length, fittingCount: scene.items.size - pipes.length, attachmentCount: scene.assigned.size };
+  }
+
+  function references(project, type, entityId) {
+    const uses = [];
+    const { schema, layout } = project;
+    for (const derivative of schema[type]) {
+      if (derivative.parentId === entityId) uses.push(derivative.name + " (derived entry)");
+    }
+    if (type === "pipes" || type === "fittings") {
+      const count = layout.parts.filter(part => part.kind === (type === "pipes" ? "pipe" : "fitting") && part.entityId === entityId).length;
+      if (count) uses.push(count + (count === 1 ? " placed component" : " placed components"));
+    }
+    if (type === "pipes") {
+      for (const fitting of schema.fittings.filter(fitting => fitting.ports.some(port => port.pipeId === entityId))) uses.push(fitting.name);
+      for (const attachment of schema.attachments.filter(attachment => attachment.pipeId === entityId)) uses.push(attachment.name);
+    }
+    if (type === "attachments") {
+      const count = layout.attachments.filter(attachment => attachment.entityId === entityId).length;
+      if (count) uses.push(count + (count === 1 ? " installed attachment" : " installed attachments"));
+      for (const fitting of schema.fittings.filter(fitting => fitting.ports.some(port => port.suggestedAttachmentId === entityId))) uses.push(fitting.name);
+    }
+    return uses;
+  }
+
+  function branchIds(parts, partId) {
+    const result = new Set([partId]);
+    for (const part of parts) if (result.has(part.mount?.partId)) result.add(part.id);
+    return result;
+  }
+
+  // Tube diameters are whole millimeters. Rendering a diameter uses half its width on each side.
+  const modelRadius = (diameter, radiusRatio) => Math.max(1, roundMm(diameter * radiusRatio * 2)) / 2;
+
+  function tubesForItem(item) {
+    if (item.part.kind === "pipe") {
+      return [{ points: item.ports.map(port => port.point), radius: item.entity.diameter / 2, style: "pipe", hollow: true }];
+    }
+    const { ports, center, entity } = item;
+    const maxSize = Math.max(...ports.map(port => port.diameter));
+    const [first, second, ...rest] = ports;
+    const body = (points, radius, endRadius = radius) => ({ points, radius, endRadius, style: "fitting" });
+    const segments = [];
+    const shape = entity.shape;
+    if (["coupler", "reducer"].includes(shape) && second) {
+      segments.push(body([first.point, second.point], modelRadius(first.diameter, 0.62), modelRadius(second.diameter, 0.62)));
+    } else if (shape === "bend" && second) {
+      const tangency = roundMm(length(sub(first.point, second.point)) * 0.39052);
+      const c1 = sub(first.point, mul(first.vector, tangency));
+      const c2 = sub(second.point, mul(second.vector, tangency));
+      const points = Array.from({ length: 19 }, (_, i) => {
+        const t = i / 18;
+        return lerp(lerp(lerp(first.point, c1, t), lerp(c1, c2, t), t), lerp(lerp(c1, c2, t), lerp(c2, second.point, t), t), t);
+      });
+      segments.push(body(points, modelRadius(first.diameter, 0.63), modelRadius(second.diameter, 0.63)));
+    } else if (shape === "crossover" && second) {
+      const above = item.rotate([0, 0, 1]);
+      const height = roundMm(maxSize * 1.85);
+      const points = Array.from({ length: 21 }, (_, i) => {
+        const t = i / 20;
+        return add(lerp(first.point, second.point, t), mul(above, Math.sin(t * Math.PI) ** 2 * height));
+      });
+      segments.push(body(points, modelRadius(first.diameter, 0.63), modelRadius(second.diameter, 0.63)));
+    } else {
+      for (const port of ports) {
+        const bodyEnd = shape === "cap" ? sub(port.point, mul(port.vector, Math.max(1, roundMm(port.diameter * 0.48)))) : center;
+        segments.push(body([port.point, bodyEnd], modelRadius(port.diameter, 0.63)));
+      }
+      if (ports.length > 1) segments.push({ point: center, radius: modelRadius(maxSize, 0.625), style: "fitting" });
+    }
+    if (["coupler", "reducer", "bend", "crossover"].includes(shape)) {
+      for (const port of rest) segments.push(body([port.point, center], modelRadius(port.diameter, 0.63)));
+    }
+    for (const port of ports) {
+      const d = port.diameter;
+      const collar = (startRatio, endRatio, radiusRatio, style = "collar", hollow = false) => {
+        const start = roundMm(d * startRatio);
+        const end = roundMm(d * endRatio);
+        if (start === end) return;
+        segments.push({
+          points: [sub(port.point, mul(port.vector, start)), sub(port.point, mul(port.vector, end))],
+          radius: modelRadius(d, radiusRatio), style, hollow,
+        });
+      };
+      const threaded = ["male", "female"].includes(port.connection);
+      collar(0, 0.31, 0.72, threaded ? "thread" : "collar", true);
+      collar(0.31, 0.415, 0.67);
+      if (threaded) collar(0.12, 0.165, 0.75, "thread");
+    }
+    return segments;
+  }
+
+  function pointSignature(point) {
+    // Ignore floating-point drift from rotating the same whole-millimeter geometry.
+    return point.map(coordinate => Number(coordinate.toFixed(6)));
+  }
+
+  function tubeSignature(tube) {
+    if (tube.point) return JSON.stringify([tube.style, tube.radius, pointSignature(tube.point)]);
+    const points = tube.points.map(pointSignature);
+    const endRadius = tube.endRadius ?? tube.radius;
+    const forward = JSON.stringify([tube.style, !!tube.hollow, tube.radius, endRadius, points]);
+    const reversed = JSON.stringify([tube.style, !!tube.hollow, endRadius, tube.radius, points.reverse()]);
+    return forward < reversed ? forward : reversed;
+  }
+
+  function fittingSignature(item, defaultNames, connectedPorts) {
+    const ports = item.ports.map((port, index) => {
+      const definition = item.entity.ports[index];
+      return JSON.stringify([
+        port.id === item.part.inlet, connectedPorts?.has(port.id) ? port.id : "",
+        port.name === defaultNames.get(port.id) ? "" : port.name,
+        port.pipeId, port.connection, definition.depth.unit, definition.depth.value,
+        definition.position.unit, port.suggestedAttachmentId || "", pointSignature(port.point), pointSignature(port.vector),
+      ]);
+    }).sort();
+    return JSON.stringify([ports, tubesForItem(item).map(tubeSignature).sort()]);
+  }
+
+  function fittingOrientations(entity, maps, axis, { source, inlet, preferredRoll, connectedPorts } = {}) {
+    const ports = localPorts({ kind: "fitting" }, entity, maps);
+    const defaultNames = new Map(templatePorts(entity.shape, "").map(port => [port.id, port.name]));
+    const rolls = Array.from({ length: 8 }, (_, i) => i);
+    if (preferredRoll !== undefined) rolls.unshift(...rolls.splice(preferredRoll, 1));
+    const seen = new Set();
+    const groups = [];
+    for (const port of ports) {
+      if ((inlet && port.id !== inlet) || (source?.item && !compatible(source, port))) continue;
+      const unique = [];
+      for (const roll of rolls) {
+        const item = { entity, part: { kind: "fitting", inlet: port.id, roll }, ports: ports.map(local => ({ ...local })) };
+        orientFitting(item, ORIGIN.point, axis);
+        const signature = fittingSignature(item, defaultNames, connectedPorts);
+        if (seen.has(signature)) continue;
+        seen.add(signature);
+        unique.push(roll);
+      }
+      if (unique.length) groups.push({ inlet: port.id, rolls: unique.sort((a, b) => a - b) });
+    }
+    return groups;
+  }
+
+  function attachmentSide(direction) {
+    return Math.abs(direction[2]) > 0.9 ? [1, 0, 0] : [0, 0, -1];
+  }
+
+  function tubesForAttachment({ port, entity, diameter: d, sideways = attachmentSide(port.vector) }) {
+    const start = port.point;
+    const direction = port.vector;
+    const elbow = add(start, mul(direction, roundMm(d * 1.7)));
+    const end = add(elbow, mul(sideways, roundMm(d * 1.15)));
+    const tube = (a, b, radiusRatio) => ({ points: [a, b], radius: modelRadius(d, radiusRatio), style: "attachment" });
+    const segments = [tube(start, elbow, 0.52), { point: elbow, radius: modelRadius(d, 0.59), style: "attachment" }];
+    if (entity.shape === "tap") {
+      const top = add(elbow, mul(sideways, -roundMm(d * 0.85)));
+      const lever = unit(cross(direction, sideways));
+      const halfLever = roundMm(d * 1.26) / 2;
+      segments.push(tube(elbow, end, 0.48), tube(elbow, top, 0.2),
+        tube(sub(top, mul(lever, halfLever)), add(top, mul(lever, halfLever)), 0.19));
+    }
+    return segments;
+  }
+
+  function bounds(scene) {
+    const all = [...scene.items.values()].flatMap(tubesForItem).concat([...scene.assigned.values()].flatMap(tubesForAttachment));
+    for (const anchor of scene.anchors.values()) all.push({ points: [anchor.point, ...anchor.ports.map(port => port.point)], radius: 0 });
+    const minimum = [Infinity, Infinity, Infinity];
+    const maximum = [-Infinity, -Infinity, -Infinity];
+    for (const tube of all) {
+      const radius = Math.max(tube.radius, tube.endRadius ?? 0);
+      for (const point of tube.points || [tube.point]) {
+        for (let i = 0; i < 3; i++) {
+          minimum[i] = Math.min(minimum[i], point[i] - radius);
+          maximum[i] = Math.max(maximum[i], point[i] + radius);
+        }
+      }
+    }
+    return all.length ? { minimum, maximum } : { minimum: [-380, -380, -50], maximum: [380, 380, 50] };
+  }
+
+  function segmentDistance(a, b, c, d) {
+    const u = sub(b, a), v = sub(d, c), w = sub(a, c);
+    const uu = dot(u, u), vv = dot(v, v), uv = dot(u, v), uw = dot(u, w), vw = dot(v, w);
+    const clamp = t => Math.max(0, Math.min(1, t));
+    const divisor = uu * vv - uv * uv;
+    const s = divisor > EPSILON ? clamp((uv * vw - vv * uw) / divisor) : 0;
+    const t = clamp((uv * s + vw) / vv);
+    const closest = clamp((uv * t - uw) / uu);
+    return length(sub(lerp(a, b, closest), lerp(c, d, t)));
+  }
+
+  function pipeClearances(scene, max = 20) {
+    const pipes = [...scene.items.values()].filter(item => item.part.kind === "pipe");
+    const warnings = [];
+    for (const [i, pipe] of pipes.entries()) {
+      const [a, b] = pipe.ports.map(port => port.point);
+      for (let j = i + 1; j < pipes.length; j++) {
+        const other = pipes[j];
+        const [c, d] = other.ports.map(port => port.point);
+        const radiusSum = (pipe.entity.diameter + other.entity.diameter) / 2;
+        if (a.some((_, axis) =>
+          Math.min(a[axis], b[axis]) >= Math.max(c[axis], d[axis]) + radiusSum ||
+          Math.min(c[axis], d[axis]) >= Math.max(a[axis], b[axis]) + radiusSum)) continue;
+        if (segmentDistance(a, b, c, d) >= radiusSum - EPSILON) continue;
+        warnings.push(pipe.label + " and " + other.label + " may overlap.");
+        if (warnings.length >= max) return warnings;
+      }
+    }
+    return warnings;
+  }
+
+  globalThis.Pipework = {
+    math, DIRECTIONS, DIRECTION, ORIGIN_DIRECTION, CONNECTIONS, SHAPES, ATTACHMENT_SHAPES, ORIGIN, TYPES, PROJECT, SCHEMA,
+    IDENTITY_ROTATION, rotateStep, transformProject,
+    id, clone, key, anchorKey, mountKey, number, mm, roundMm, positionMm, templatePorts, starterSchema, blankProject, exampleProject, compatible, resolveAnchor,
+    readSchema, readProject, portPositionMm, portDepthMm, validateSchema, resolve, report, references, branchIds,
+    tubesForItem, tubesForAttachment, fittingOrientations, bounds, pipeClearances,
+  };
+})();

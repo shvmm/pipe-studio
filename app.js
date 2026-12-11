@@ -1,0 +1,1895 @@
+(() => {
+  "use strict";
+
+  const M = Pipework;
+  const Keys = M.shortcuts;
+  const $ = selector => document.querySelector(selector);
+  const STORAGE = "pipework-studio-project-v1";
+  const THEME_STORAGE = "pipework-studio-theme";
+  const KEY_STORAGE = "pipework-studio-shortcuts-v1";
+  const FINE_STEP_MM = 1;
+  const COARSE_STEP_MM = 10;
+  const VIEW_LABELS = { iso: "Isometric", top: "Top view", front: "Front view", side: "Side view", orbit: "Orbit view" };
+  const ENTITY_LABELS = { pipes: "pipe", fittings: "fitting", attachments: "attachment" };
+  const ICONS = {
+    brand: '<path d="M3 17h9v-9h8M5 14v6m13-15v6" stroke-width="2.6"/><path d="M12 12h4" stroke-width="1.6"/>',
+    file: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v5h4M9 13h6m-6 4h6"/>',
+    chevron: '<path d="m6 10 6 5 6-5"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    close: '<path d="m6 6 12 12M18 6 6 18"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"/>',
+    moon: '<path d="M20.8 15A8.8 8.8 0 0 1 9 3.2 9 9 0 1 0 20.8 15Z"/>',
+    warning: '<path d="M10.4 4.6a1.8 1.8 0 0 1 3.2 0l7.1 12.3a1.8 1.8 0 0 1-1.6 2.7H4.9a1.8 1.8 0 0 1-1.6-2.7zM12 9v4m0 3h.01"/>',
+    anchor: '<path d="m12 6 6 6-6 6-6-6zM12 2v4m0 12v4M2 12h4m12 0h4"/>',
+    undo: '<path d="m8 5-5 5 5 5M3 10h11a5 5 0 0 1 0 10"/>',
+    redo: '<path d="m16 5 5 5-5 5m5-5H10a5 5 0 0 0 0 10"/>',
+    library: '<path d="M4 4h4v16H4zm7 0h4v16h-4zm6 1 3-1 3 15-3 1z"/>',
+    layers: '<path d="m12 3 9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5"/>',
+    settings: '<path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2" fill="var(--panel)"/><circle cx="15" cy="12" r="2" fill="var(--panel)"/><circle cx="10" cy="18" r="2" fill="var(--panel)"/>',
+    search: '<circle cx="10.5" cy="10.5" r="5.7"/><path d="m15 15 5 5"/>',
+    keyboard: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h1m3 0h1m3 0h1m3 0h1M6 14h1m3 0h5m3 0h1"/>',
+    grid: '<rect x="4" y="4" width="16" height="16" rx="1"/><path d="M9.3 4v16m5.4-16v16M4 9.3h16M4 14.7h16"/>',
+    port: '<circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2"/>',
+    cube: '<path d="m12 3 8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/>',
+    orbit: '<circle cx="12" cy="12" r="2.3"/><ellipse cx="12" cy="12" rx="10" ry="4.5" transform="rotate(-32 12 12)"/>',
+    fit: '<path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/><rect x="9" y="9" width="6" height="6" rx="1"/>',
+    hand: '<path d="M7 12V6a1.5 1.5 0 1 1 3 0v4-6a1.5 1.5 0 0 1 3 0v6-5a1.5 1.5 0 0 1 3 0v6-3a1.5 1.5 0 0 1 3 0v6a6.7 6.7 0 0 1-12 4l-3-4a1.6 1.6 0 0 1 2.4-2.1L8 14"/>',
+    list: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.1M4 12h.1M4 18h.1"/>',
+    ruler: '<path d="M2 14 14 2l8 8-12 12zM7 10l2 2m2-6 2 2m2-6 2 2"/>',
+    upload: '<path d="M12 15V4m-4 4 4-4 4 4M4 15v5h16v-5"/>',
+    download: '<path d="M12 4v11m-4-4 4 4 4-4M4 16v4h16v-4"/>',
+    edit: '<path d="M4 20h4L20 8l-4-4L4 16zM14 6l4 4"/>',
+    duplicate: '<rect x="8" y="8" width="12" height="12" rx="1.5"/><path d="M16 4H4v12"/>',
+    trash: '<path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/>',
+    rotate: '<path d="M5 10a7 7 0 1 1 2 7m-2-2 2 2-2 2M5 10l-2-2m2 2 2-2"/>',
+    transform: '<path d="M12 4v16M4 12h16m-16 0 3-3m-3 3 3 3m13-3-3-3m3 3-3 3M12 4 9 7m3-3 3 3m-3 13-3-3m3 3 3-3"/>',
+    check: '<path d="m5 12 4.5 4.5L19 7"/>',
+    pipe: '<path d="M5 8h14m-14 8h14M5 8c-2.2 0-2.2 8 0 8s2.2-8 0-8m14 0c2.2 0 2.2 8 0 8"/>',
+    coupler: '<path d="M3 10h4V7h10v3h4v4h-4v3H7v-3H3zM9 7v10m6-10v10"/>',
+    elbow45: '<path d="M3 17h8l7-7-4-4-5 5H3zM6 11v6m7-9 4 4"/>',
+    elbow90: '<path d="M4 19h12V4h-6v9H4zM7 13v6m3-12h6"/>',
+    tee: '<path d="M3 10h6V4h6v6h6v6H3zM6 10v6m12-6v6M9 7h6"/>',
+    cross: '<path d="M3 9h6V3h6v6h6v6h-6v6H9v-6H3zM6 9v6m12-6v6M9 6h6m-6 12h6"/>',
+    reducer: '<path d="M3 7h6l6 3h6v4h-6l-6 3H3zM6 7v10m12-7v4"/>',
+    bend: '<path d="M4 19h3A12 12 0 0 0 19 7V4h-6v3a6 6 0 0 1-6 6H4zM7 13v6m6-12h6"/>',
+    crossover: '<path d="M2 17h5c2 0 3-5 5-5s3 5 5 5h5M2 12h4c2 0 3-5 6-5s4 5 6 5h4M5 12v5m14-5v5"/>',
+    cap: '<path d="M5 8h4V6h6a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H9v-2H5zM9 8v8"/>',
+    threaded: '<path d="M4 19h12V4h-6v9H4zM7 13v6m3-12h6m-6 3h6"/>',
+    custom: '<path d="M6 4v6h6v10m0-10 6-6m-6 6h8"/>',
+    tap: '<path d="M5 11h8a5 5 0 0 1 5 5v2h-4v-2a1 1 0 0 0-1-1H5zm6 0V6M8 6h6M4 10v6"/>',
+    fixture: '<rect x="7" y="7" width="10" height="10" rx="3"/><path d="M12 3v4m0 10v4"/>',
+  };
+  const svg = name => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">' +
+    (ICONS[name] || ICONS.custom) + "</svg>";
+  const icon = name => '<span data-icon="' + name + '" aria-hidden="true">' + svg(name) + "</span>";
+  const html = value => String(value ?? "").replace(/[&<>"']/g, character => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]);
+  const option = (value, label, selected) => '<option value="' + html(value) + '"' + (value === selected ? " selected" : "") + ">" + html(label) + "</option>";
+  const options = (entries, selected) => entries.map(([value, label]) => option(value, label, selected)).join("");
+  const directionOptions = selected => options(M.DIRECTIONS.map(dir => [dir.key, dir.label]), selected);
+  const action = (name, label, glyph = "", modifiers = "", attributes = "") =>
+    '<button type="button" class="button ' + modifiers + '" data-action="' + name + '" ' + attributes + '>' + (glyph ? icon(glyph) : "") + html(label) + "</button>";
+  const iconBox = (shape, extra = "") => '<span class="part-icon ' + extra + '">' + icon(shape) + "</span>";
+  const entityTone = (type, entity) => type === "pipes" ? "pipe-type" : type === "attachments" ? "attachment-type" : entity.category;
+  const field = (label, control) => '<label class="field"><span>' + html(label) + "</span>" + control + "</label>";
+  const boxNumber = (name, value, suffix = "mm", extra = "") => '<span class="input-unit"><input type="number" name="' +
+    name + '" value="' + html(value) + '" step="1" inputmode="numeric" ' + extra + '><span>' + html(suffix) + "</span></span>";
+  const textInput = (name, value, limit, extra = "") => '<input name="' + name + '" type="text" maxlength="' + limit + '" value="' + html(value) + '" ' + extra + ">";
+  const plural = (count, noun) => count + " " + noun + (count === 1 ? "" : "s");
+  const errorText = error => error instanceof Error ? error.message : String(error);
+
+  for (const span of document.querySelectorAll("[data-icon]")) {
+    span.innerHTML = svg(span.dataset.icon);
+    span.setAttribute("aria-hidden", "true");
+  }
+
+  let loadFailed = false;
+  let storageWorks = true;
+  let restored = false;
+  let project;
+  try {
+    const saved = localStorage.getItem(STORAGE);
+    if (saved) {
+      project = M.readProject(JSON.parse(saved));
+      restored = true;
+    }
+  } catch {
+    loadFailed = true;
+    project = null;
+  }
+  project ||= M.exampleProject();
+  let scene = M.resolve(project);
+  let selected = restored ? (project.layout.parts[0]?.id || null) : "p3";
+  let activeTarget = null;
+  let draft = null;
+  let anchorDraft = null;
+  let transformDraft = null;
+  const anchorAxisOrder = new WeakMap();
+  let placementStep = FINE_STEP_MM;
+  let anchorExpanded = null;
+  let draftResult = null;
+  let palette = "fittings";
+  let inspector = "selection";
+  let toastTimer;
+  let smallSubmit;
+  let assigningKey = null;
+  let savedKeys;
+  try { savedKeys = JSON.parse(localStorage.getItem(KEY_STORAGE)); }
+  catch { /* Use defaults when saved shortcuts are unavailable. */ }
+  let bindings = Keys.settings(savedKeys);
+  const undoHistory = [];
+  const redoHistory = [];
+  const catalog = { type: "pipes", id: null, fresh: null, edited: null, error: "" };
+  const catalogDialog = $("#catalog-dialog");
+  const finalDialog = $("#final-dialog");
+  const shortcutsDialog = $("#shortcuts-dialog");
+  const smallDialog = $("#small-dialog");
+
+  const viewport = new M.Viewport($("#scene"), {
+    pick(hit, point) {
+      if (transformDraft) return;
+      if (positioningAnchor()) setAnchorPosition(hit, point);
+      else if (hit?.kind === "port") chooseTarget(hit.key);
+      else if (hit?.kind === "anchor" && !draft) selectAnchor(hit.id);
+      else if (hit?.kind === "part" && !draft) selectPart(hit.id);
+      else if (!hit && !draft) selectPart(null);
+    },
+    view(view) {
+      $("#view-name").textContent = VIEW_LABELS[view];
+      for (const button of document.querySelectorAll("[data-view]")) button.setAttribute("aria-pressed", button.dataset.view === view);
+    },
+    grid(minor, major) {
+      $("#grid-readout").textContent = minor === null ? "Grid off" : "Grid " + formatGridSpacing(minor);
+      $("#grid-status").title = minor === null ? "Grid off" :
+        "Minor lines every " + formatGridSpacing(minor) + ". Major lines every " + formatGridSpacing(major) + ".";
+    },
+  });
+  viewport.callbacks.view("iso");
+
+  function formatGridSpacing(millimeters) {
+    if (millimeters >= 1e6) return M.number(millimeters / 1e6) + " km";
+    if (millimeters >= 1000) return M.number(millimeters / 1000) + " m";
+    if (millimeters >= 10) return M.number(millimeters / 10) + " cm";
+    return M.mm(millimeters);
+  }
+
+  function setTheme(theme, save) {
+    const light = theme === "light";
+    document.documentElement.dataset.theme = light ? "light" : "dark";
+    $('meta[name="theme-color"]').content = light ? "#f8fbfd" : "#121b27";
+    const button = $('[data-action="theme"]');
+    button.innerHTML = icon(light ? "moon" : "sun");
+    button.setAttribute("aria-pressed", String(light));
+    button.title = light ? "Switch to dark mode" : "Switch to light mode";
+    viewport.setTheme(theme);
+    if (save) {
+      try { localStorage.setItem(THEME_STORAGE, theme); }
+      catch { /* Keep this tab's preference when local storage is unavailable. */ }
+    }
+  }
+
+  let initialTheme = "dark";
+  try { if (localStorage.getItem(THEME_STORAGE) === "light") initialTheme = "light"; }
+  catch { /* The theme button remains available without local storage. */ }
+  setTheme(initialTheme, false);
+
+  function toast(message, type = "") {
+    const item = $("#toast");
+    item.className = "toast " + type;
+    item.textContent = message;
+    item.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { item.hidden = true; }, type === "error" ? 7000 : 3900);
+  }
+
+  function persist() {
+    try {
+      localStorage.setItem(STORAGE, JSON.stringify(project));
+      storageWorks = true;
+    } catch {
+      storageWorks = false;
+    }
+  }
+
+  function replace(next, after, nextScene = M.resolve(next), preserveInspector = false) {
+    undoHistory.push(project);
+    if (undoHistory.length > 50) undoHistory.shift();
+    redoHistory.length = 0;
+    project = next;
+    scene = nextScene;
+    after?.();
+    reconcile();
+    persist();
+    render(preserveInspector);
+  }
+
+  function mutate(edit, after) {
+    const next = M.clone(project);
+    edit(next);
+    replace(next, after);
+  }
+
+  function travel(from, to) {
+    if (!from.length) return;
+    to.push(project);
+    project = from.pop();
+    scene = M.resolve(project);
+    draft = null;
+    anchorDraft = null;
+    transformDraft = null;
+    activeTarget = null;
+    viewport.needsFit = true;
+    reconcile();
+    persist();
+    render();
+    if (catalogDialog.open) {
+      catalog.fresh = null;
+      catalog.edited = null;
+      renderCatalog();
+    }
+  }
+
+  function reconcile() {
+    if (selected && !scene.items.has(selected)) selected = null;
+    if (!selected) transformDraft = null;
+    if (!targetPort(activeTarget)) activeTarget = null;
+    if (!draft) return;
+    const entries = scene.maps[draft.kind === "pipe" ? "pipes" : "fittings"];
+    if (!entries.has(draft.entityId)) draft = null;
+    else if (!targetPort(draft.target)) draft.target = chooseDefaultTarget();
+  }
+
+  function targetPort(portKey) {
+    if (portKey === M.ORIGIN.key) return scene.originAvailable ? M.ORIGIN : null;
+    if (!portKey || scene.links.has(portKey) || scene.assigned.has(portKey)) return null;
+    return scene.ports.get(portKey) || null;
+  }
+
+  function portName(port) {
+    const parent = port.item || port.anchor;
+    return parent ? parent.label + " · " + port.name : M.ORIGIN.name;
+  }
+
+  function connectionName(port) {
+    return M.CONNECTIONS[port.connection] || "Pipe end";
+  }
+
+  function listTargetOptions(target) {
+    return scene.targets.length ? scene.targets.map(port => option(port.key, portName(port), target)).join("") : option("", "No open ports");
+  }
+
+  function chooseDefaultTarget(kind, entity) {
+    const candidates = scene.targets.filter(port => {
+      if (!port.item) return true;
+      if (kind === "pipe") return M.compatible(port, { diameter: entity.diameter, connection: "pipe" });
+      if (kind === "fitting") return matchingInlet(entity, port);
+      return true;
+    });
+    const compatiblePart = candidates.find(port => port.item?.part.id === selected) || candidates.findLast(port => port.item);
+    return (compatiblePart || candidates[0] || scene.targets.at(-1))?.key || "";
+  }
+
+  function matchingInlet(entity, port) {
+    if (!port?.item) return entity.ports[0];
+    return entity.ports.find(inlet =>
+      M.compatible(port, { diameter: scene.maps.pipes.get(inlet.pipeId).diameter, connection: inlet.connection }));
+  }
+
+  function chooseTarget(portKey) {
+    const port = targetPort(portKey);
+    if (!port) return;
+    activeTarget = portKey;
+    inspector = "selection";
+    if (draft) {
+      draft.target = portKey;
+      if (draft.kind === "fitting") {
+        const fitting = scene.maps.fittings.get(draft.entityId);
+        draft.inlet = (matchingInlet(fitting, port) || fitting.ports[0]).id;
+        draft.roll = 0;
+      }
+    } else {
+      if (port.anchor) {
+        selectAnchor(port.anchor.definition.id, portKey);
+        return;
+      }
+      anchorDraft = null;
+      selected = port.item?.part.id || null;
+    }
+    render();
+  }
+
+  function selectPart(partId) {
+    selected = partId;
+    activeTarget = null;
+    draft = null;
+    anchorDraft = null;
+    transformDraft = null;
+    inspector = "selection";
+    $("#inspector-body").scrollTop = 0;
+    render();
+  }
+
+  function startPlacement(kind, entityId) {
+    const entity = scene.maps[kind === "pipe" ? "pipes" : "fittings"].get(entityId);
+    if (!entity) return;
+    const target = targetPort(draft?.target || activeTarget) || targetPort(chooseDefaultTarget(kind, entity));
+    anchorDraft = null;
+    transformDraft = null;
+    draft = {
+      id: M.id(), kind, entityId, target: target?.key || "",
+      direction: draft?.direction || M.ORIGIN_DIRECTION, roll: 0,
+      inlet: kind === "fitting" ? (matchingInlet(entity, target) || entity.ports[0]).id : "start",
+      lengthMode: "span", value: kind === "pipe" ? String(Math.max(1, Math.min(1000, entity.stock - (target?.depth || 0)))) : "",
+    };
+    inspector = "selection";
+    $("#inspector-body").scrollTop = 0;
+    render();
+  }
+
+  function positioningAnchor() {
+    return !!anchorDraft && !scene.anchors.has(anchorDraft.id);
+  }
+
+  function startAnchor() {
+    const source = targetPort(activeTarget) || M.ORIGIN;
+    const direction = directionAt(source) || M.ORIGIN_DIRECTION;
+    const forward = M.DIRECTION[direction].vector;
+    const offsetDirection = M.DIRECTIONS.find(dir => dir.vector[2] === 0 && Math.abs(M.math.dot(dir.vector, forward)) < 1e-6).key;
+    anchorDraft = {
+      id: M.id(), position: source.point.map(M.roundMm),
+      ports: [0, 100].map(separation => ({ id: M.id(), direction, offsetDirection, separation })),
+    };
+    anchorExpanded = anchorDraft.ports[1].id;
+    selected = null;
+    activeTarget = null;
+    draft = null;
+    transformDraft = null;
+    inspector = "selection";
+    $("#inspector-body").scrollTop = 0;
+    render();
+    viewport.canvas.focus({ preventScroll: true });
+  }
+
+  function directionAt(port) {
+    if (!port?.vector) return null;
+    return M.DIRECTIONS.find(dir => dir.vector.every((component, i) => Math.abs(component - port.vector[i]) < 1e-9))?.key || null;
+  }
+
+  function selectAnchor(anchorId, portKey) {
+    const anchor = scene.anchors.get(anchorId);
+    if (!anchor) return;
+    if (anchorDraft?.id !== anchorId) {
+      anchorDraft = M.clone(anchor.definition);
+      anchorExpanded = null;
+      $("#inspector-body").scrollTop = 0;
+    }
+    selected = null;
+    draft = null;
+    transformDraft = null;
+    activeTarget = portKey || anchor.ports.find(port => !scene.links.has(port.key))?.key || null;
+    anchorExpanded = scene.ports.get(activeTarget)?.id || anchorExpanded;
+    inspector = "selection";
+    render();
+  }
+
+  function setAnchorPosition(hit, screen) {
+    const source = hit?.key === M.ORIGIN.key ? M.ORIGIN : hit?.kind === "anchor" ? scene.anchors.get(hit.id) : scene.ports.get(hit?.key);
+    const reference = anchorDraft.position.map(coordinate => Number.isFinite(coordinate) ? coordinate : 0);
+    setFreePlacementPosition(anchorDraft, source ? source.point.map(M.roundMm) : viewport.pointOnWorkPlane(screen.x, screen.y, reference));
+  }
+
+  function setFreePlacementPosition(placement, position) {
+    placement.position = position;
+    for (const control of $("#inspector-body").querySelectorAll("[data-placement-axis]")) {
+      control.value = position[Number(control.dataset.placementAxis)];
+    }
+    refreshPreview();
+  }
+
+  function nudgePlacement(placement, axis, delta) {
+    const position = placement.position.slice();
+    position[axis] += delta * placementStep;
+    if (M.positionMm(position[axis])) setFreePlacementPosition(placement, position);
+  }
+
+  function placementStepLabel() {
+    return (placementStep === FINE_STEP_MM ? "Fine" : "Coarse") + " movement · " + M.mm(placementStep);
+  }
+
+  function togglePlacementStep() {
+    placementStep = placementStep === FINE_STEP_MM ? COARSE_STEP_MM : FINE_STEP_MM;
+    $("#inspector-subtitle").textContent = placementStepLabel();
+  }
+
+  function startTransform() {
+    if (!scene.items.has(selected)) return;
+    transformDraft = { scope: "run", position: [0, 0, 0], rotation: M.IDENTITY_ROTATION };
+    activeTarget = null;
+    $("#inspector-body").scrollTop = 0;
+    render();
+    viewport.canvas.focus({ preventScroll: true });
+  }
+
+  function evaluateTransform() {
+    if (transformDraft.position.every(value => value === 0) &&
+      transformDraft.rotation.slice(0, 3).every(value => Math.abs(value) < 1e-10)) return null;
+    const next = M.transformProject(project, scene, selected, transformDraft);
+    return { next, scene: M.resolve(next, scene.maps) };
+  }
+
+  function applyTransform() {
+    if (!transformDraft) return;
+    try {
+      const result = evaluateTransform();
+      if (!result) return;
+      const moved = result.scene.items.get(selected);
+      const [x, y] = viewport.camera().point(moved.inlet.point);
+      replace(result.next, () => {
+        transformDraft = null;
+        if (x < 0 || x > viewport.width || y < 0 || y > viewport.height) viewport.needsFit = true;
+      }, result.scene);
+      viewport.canvas.focus({ preventScroll: true });
+      toast("Applied transform to " + moved.label + ".");
+    } catch (error) {
+      toast(errorText(error), "error");
+    }
+  }
+
+  function anchorLabel() {
+    return scene.anchors.get(anchorDraft.id)?.label || "Anchor " + (scene.anchors.size + 1);
+  }
+
+  function previewAnchor() {
+    if (!anchorDraft) return null;
+    const message = $("#anchor-error");
+    const save = $('[data-action="save-anchor"]');
+    try {
+      const preview = M.resolveAnchor(anchorDraft, anchorLabel());
+      if (message) message.hidden = true;
+      if (save) save.disabled = false;
+      return preview;
+    } catch (error) {
+      if (message) {
+        message.hidden = false;
+        message.textContent = errorText(error);
+      }
+      if (save) save.disabled = true;
+      return null;
+    }
+  }
+
+  function saveAnchor() {
+    const anchor = previewAnchor();
+    if (!anchor) return;
+    const definition = M.clone(anchor.definition);
+    const creating = positioningAnchor();
+    try {
+      mutate(next => {
+        const list = next.layout.anchors ||= [];
+        const index = list.findIndex(item => item.id === definition.id);
+        if (index < 0) list.push(definition);
+        else list[index] = definition;
+      }, () => {
+        const saved = scene.anchors.get(definition.id);
+        activeTarget = targetPort(activeTarget)?.anchor?.definition.id === definition.id ? activeTarget :
+          saved.ports.find(port => !scene.links.has(port.key))?.key || null;
+        const [x, y] = viewport.camera().point(saved.point);
+        if (!scene.items.size || x < 0 || x > viewport.width || y < 0 || y > viewport.height) viewport.needsFit = true;
+      });
+      toast(creating ? anchor.label + " placed. Pick a start port and a part." : anchor.label + " saved.");
+    } catch (error) {
+      const message = $("#anchor-error");
+      message.hidden = false;
+      message.textContent = errorText(error);
+    }
+  }
+
+  function editAnchorPorts(removeId) {
+    if (!anchorDraft) return;
+    if (removeId) {
+      if (anchorDraft.ports.length <= 1 || scene.links.has(M.anchorKey(anchorDraft.id, removeId))) return;
+      anchorDraft.ports = anchorDraft.ports.filter(port => port.id !== removeId);
+    } else {
+      const previous = anchorDraft.ports.at(-1);
+      const newPort = { ...previous, id: M.id(), separation: (Number.isInteger(previous.separation) ? previous.separation : 0) + 100 };
+      anchorDraft.ports.push(newPort);
+      anchorExpanded = newPort.id;
+    }
+    render();
+    if (!removeId) $('#inspector-body .anchor-port[open]')?.scrollIntoView({ block: "nearest" });
+  }
+
+  function removeAnchor() {
+    const anchor = anchorDraft && scene.anchors.get(anchorDraft.id);
+    if (!anchor || anchor.ports.some(port => scene.links.has(port.key))) return;
+    mutate(next => {
+      next.layout.anchors = next.layout.anchors.filter(item => item.id !== anchor.definition.id);
+    }, () => {
+      anchorDraft = null;
+      activeTarget = null;
+    });
+    toast("Removed " + anchor.label + ".");
+  }
+
+  function anchorPortSummary(port) {
+    const offset = Number.isInteger(port.separation) ? M.mm(port.separation) : "—";
+    return offset + " · " + M.DIRECTION[port.direction].label;
+  }
+
+  function refreshAnchorPort(panel, port) {
+    panel.querySelector("[data-anchor-summary]").textContent = anchorPortSummary(port);
+    refreshPreview();
+  }
+
+  function updateAnchorInput(control) {
+    if (!anchorDraft) return;
+    const numeric = control.value === "" ? NaN : Number(control.value);
+    if (control.dataset.placementAxis !== undefined) {
+      anchorDraft.position[Number(control.dataset.placementAxis)] = numeric;
+      refreshPreview();
+    } else {
+      const panel = control.closest("[data-anchor-port]");
+      const port = anchorDraft.ports.find(item => item.id === panel.dataset.anchorPort);
+      port.separation = numeric;
+      refreshAnchorPort(panel, port);
+    }
+  }
+
+  function chooseAnchorAxis(button) {
+    if (!anchorDraft) return;
+    const picker = button.closest("[data-anchor-direction]");
+    const panel = picker.closest("[data-anchor-port]");
+    const port = anchorDraft.ports.find(item => item.id === panel.dataset.anchorPort);
+    const field = picker.dataset.anchorDirection;
+    const components = port[field].split(",").map(Number);
+    const axis = Number(button.dataset.axis);
+    const sign = Number(button.dataset.sign);
+    const previous = anchorAxisOrder.get(port) || {};
+    const order = previous[field] || components.flatMap((value, index) => value ? [index] : []);
+    const alreadySelected = components[axis] === sign;
+    if (alreadySelected && order.length === 1) return;
+
+    const nextOrder = order.filter(index => index !== axis);
+    components[axis] = alreadySelected ? 0 : sign;
+    if (!alreadySelected) nextOrder.push(axis);
+    if (nextOrder.length > 2) components[nextOrder.shift()] = 0;
+    port[field] = components.join(",");
+    anchorAxisOrder.set(port, { ...previous, [field]: nextOrder });
+
+    for (const choice of picker.querySelectorAll("button")) {
+      choice.setAttribute("aria-pressed", String(components[Number(choice.dataset.axis)] === Number(choice.dataset.sign)));
+    }
+    refreshAnchorPort(panel, port);
+  }
+
+  function draftPart() {
+    const source = targetPort(draft.target);
+    if (!source) throw new Error("Choose an open port to continue.");
+    const part = {
+      id: draft.id, kind: draft.kind, entityId: draft.entityId, direction: draft.direction, roll: draft.roll,
+      mount: source.anchor ? { anchorId: source.anchor.definition.id, portId: source.id } :
+        source.item ? { partId: source.item.part.id, portId: source.id } : null,
+    };
+    if (draft.kind === "pipe") part.length = { mode: draft.lengthMode, value: draft.value === "" ? NaN : Number(draft.value) };
+    else part.inlet = draft.inlet;
+    return part;
+  }
+
+  function evaluateDraft() {
+    const part = draftPart();
+    const next = { ...project, layout: { ...project.layout, parts: [...project.layout.parts, part] } };
+    const previewScene = M.resolve(next, scene.maps);
+    return { part, next, scene: previewScene, item: previewScene.items.get(part.id) };
+  }
+
+  function draftFittingChoices() {
+    const source = targetPort(draft.target);
+    if (!source) return [];
+    const entity = scene.maps.fittings.get(draft.entityId);
+    const axis = source.localVector || source.vector || M.DIRECTION[draft.direction].vector;
+    const groups = M.fittingOrientations(entity, scene.maps, axis, { source });
+    const choice = groups.find(group => group.inlet === draft.inlet) || groups[0];
+    if (choice) {
+      draft.inlet = choice.inlet;
+      if (!choice.rolls.includes(draft.roll)) draft.roll = choice.rolls.find(roll => roll >= draft.roll) ?? choice.rolls[0];
+    }
+    return groups;
+  }
+
+  function projectWithRoll(partId, roll) {
+    const parts = project.layout.parts.map(part => part.id === partId ? { ...part, roll } : part);
+    return { ...project, layout: { ...project.layout, parts } };
+  }
+
+  function placedFittingRolls(item) {
+    const { part, entity } = item;
+    const connectedPorts = new Set(item.ports.filter(port => scene.links.has(port.key) || scene.assigned.has(port.key)).map(port => port.id));
+    const [choice] = M.fittingOrientations(entity, scene.maps, item.mountAxis, { inlet: part.inlet, preferredRoll: part.roll, connectedPorts });
+    return choice?.rolls || [];
+  }
+
+  function continuationPort(item, layout) {
+    const inlet = item.part.kind === "pipe" ? "start" : item.part.inlet;
+    const open = item.ports.filter(port => !layout.links.has(port.key));
+    return open.find(port => port.id !== inlet) || open[0];
+  }
+
+  function place() {
+    if (!draft) return;
+    try {
+      const result = evaluateDraft();
+      const fit = scene.items.size === 0;
+      replace(result.next, () => {
+        draft = null;
+        selected = result.part.id;
+        activeTarget = continuationPort(result.item, result.scene)?.key || null;
+        if (fit) viewport.needsFit = true;
+      }, result.scene);
+      toast("Placed " + result.item.label + " · " + result.item.entity.name);
+    } catch (error) {
+      refreshPreview();
+      toast(errorText(error), "error");
+    }
+  }
+
+  function refreshPreview() {
+    draftResult = null;
+    if (transformDraft) {
+      let result = null;
+      const message = $("#transform-error");
+      message.hidden = true;
+      try { result = evaluateTransform(); }
+      catch (error) {
+        message.hidden = false;
+        message.textContent = errorText(error);
+      }
+      $('[data-action="apply-transform"]').disabled = !result;
+      const item = scene.items.get(selected);
+      const root = transformDraft.scope === "branch" ? item : scene.items.get(item.runRootId);
+      const mount = root.part.mount;
+      const warning = $("#transform-connection");
+      warning.hidden = !mount;
+      if (mount) {
+        const source = portName(scene.ports.get(M.mountKey(mount)));
+        warning.textContent = mount.partId ? "Applying disconnects this branch at " + source + "." : "Applying releases " + source + ".";
+      }
+      const previewScene = result?.scene || scene;
+      viewport.setScene(previewScene, { selected, transformPivot: previewScene.items.get(selected).inlet.point });
+      return;
+    }
+    let preview = null;
+    if (draft) {
+      const message = $("#placement-error");
+      try {
+        draftResult = evaluateDraft();
+      } catch (error) {
+        if (message) {
+          message.hidden = false;
+          message.textContent = errorText(error);
+        }
+      }
+      const button = $('#inspector-body [data-action="place"]');
+      if (button) button.disabled = !draftResult;
+      if (draftResult) {
+        const { item, scene: resultScene } = draftResult;
+        preview = {
+          paths: M.tubesForItem(item),
+          bounds: M.bounds(resultScene),
+          end: continuationPort(item, resultScene),
+          repositioned: [...resultScene.items.values()].filter(entry => entry !== item)
+            .map(entry => ({ id: entry.part.id, item: entry, paths: M.tubesForItem(entry) })),
+        };
+        if (message) message.hidden = true;
+      }
+      const counterpart = $("#draft-counterpart");
+      if (counterpart) counterpart.value = draftResult ? M.mm(draft.lengthMode === "span" ? draftResult.item.cut : draftResult.item.span) : "—";
+    }
+    viewport.setScene(scene, {
+      selected: draft ? null : selected,
+      preview, target: draft?.target || activeTarget || (scene.originAvailable && !scene.anchors.size ? M.ORIGIN.key : null),
+      placing: !!draft,
+      anchorPreview: previewAnchor(),
+      positioningAnchor: positioningAnchor(),
+    });
+  }
+
+  function paletteCard(type, item, attributes, active) {
+    const pipe = type === "pipes";
+    const fitting = type === "fittings";
+    const shape = pipe ? "pipe" : item.shape;
+    let subtitle = pipe ? M.mm(item.stock) + " stock" : fitting
+      ? [...new Set(item.ports.map(port => "Ø" + M.number(scene.maps.pipes.get(port.pipeId).diameter)))].join(" / ") + " mm · " + plural(item.ports.length, "port")
+      : M.CONNECTIONS[item.connection] + " · Ø" + M.number(scene.maps.pipes.get(item.pipeId).diameter) + " mm";
+    if (pipe && item.parentId) subtitle += " · Fork";
+    return '<button class="part-card" aria-pressed="' + active + '" ' + attributes + ">" +
+      iconBox(shape, entityTone(type, item)) +
+      '<span class="part-info"><strong>' + html(item.name) + "</strong><small>" + html(subtitle) + "</small></span>" +
+      (attributes.includes('data-action="start"') ? '<span class="part-end">' + icon("plus") + "</span>" : "") + "</button>";
+  }
+
+  function renderPalette() {
+    for (const button of $("#palette-tabs").querySelectorAll("button")) button.setAttribute("aria-pressed", button.dataset.tab === palette);
+    const filter = $("#palette-filter").value.trim().toLocaleLowerCase();
+    const matches = project.schema[palette].filter(item => [item.name, item.description, item.shape].some(text => text?.toLocaleLowerCase().includes(filter)));
+    const section = (label, list) => list.length ? '<section class="parts-group"><h3 class="section-label">' + label + "</h3>" +
+      list.map(item => paletteCard(palette, item, 'data-action="start" data-kind="' + (palette === "pipes" ? "pipe" : "fitting") + '" data-id="' + html(item.id) + '"',
+        draft?.entityId === item.id && draft?.kind === (palette === "pipes" ? "pipe" : "fitting"))).join("") + "</section>" : "";
+    $("#palette-list").innerHTML = matches.length ? (palette === "pipes" ? section("Pipe sizes", matches) :
+      section("Fundamental", matches.filter(item => item.category === "fundamental")) + section("Specialized", matches.filter(item => item.category === "specialized"))) :
+      '<p class="empty-text">' + (filter ? "No matching parts." : "Add parts from the catalog.") + "</p>";
+  }
+
+  function entityHeading(entity, shape, type, label, extra = "") {
+    return '<div class="entity-heading ' + extra + '">' + iconBox(shape, extra) + '<div><p class="section-label">' + html(type) +
+      "</p><h3>" + html(entity.name) + '</h3></div>' + (label ? '<span class="entity-tag">' + html(label) + "</span>" : "") + "</div>";
+  }
+
+  function rollControl(roll, rolls, context) {
+    if (rolls.length < 2) return "";
+    const button = (label, delta) => action("roll", "", "rotate", "small roll-button", 'data-context="' + context +
+      '" data-delta="' + delta + '" title="' + label + '" aria-label="' + label + '"');
+    return '<section class="inspector-block"><h3>Fitting roll</h3><div class="roll-control">' +
+      button("Previous fitting orientation", -1) +
+      '<div class="field"><select aria-label="Fitting roll" data-roll-context="' + context + '">' +
+      options(rolls.map(value => [String(value), (value * 45) + "°"]), String(roll)) + "</select></div>" +
+      button("Next fitting orientation", 1) + "</div></section>";
+  }
+
+  function directions(selectedDirection) {
+    return '<div class="direction-grid">' + M.DIRECTIONS.slice(0, 6).map(({ key, label }, index) =>
+      '<button class="axis-' + Math.floor(index / 2) + '" data-action="direction" data-direction="' + key + '" aria-pressed="' +
+      (selectedDirection === key) + '">' + label + "</button>").join("") + "</div>" +
+      field("All directions", '<select id="draft-direction">' + directionOptions(selectedDirection) + "</select>");
+  }
+
+  function anchorDirectionPicker(label, field, direction) {
+    const components = direction.split(",").map(Number);
+    const buttons = [..."XYZ"].flatMap((axis, index) => [1, -1].map(sign =>
+      '<button type="button" class="axis-' + index + '" data-action="anchor-axis" data-axis="' + index + '" data-sign="' + sign +
+      '" aria-pressed="' + String(components[index] === sign) + '">' + axis + (sign > 0 ? "+" : "−") + "</button>"));
+    return '<fieldset class="anchor-direction-picker" data-anchor-direction="' + field + '" aria-describedby="anchor-axis-help"><legend>' + html(label) +
+      '</legend><div class="direction-grid">' + buttons.join("") + "</div></fieldset>";
+  }
+
+  function portRows(item) {
+    return '<div class="port-list">' + item.ports.map(port => {
+      const link = scene.links.get(port.key);
+      const installed = scene.assigned.get(port.key);
+      const status = installed ? installed.entity.name : link ? portName(link) : "Open";
+      const tag = link || installed ? "div" : "button";
+      const attributes = tag === "button" ? 'data-action="target" data-target="' + html(port.key) + '"' : "";
+      return "<" + tag + ' class="port-row' + (activeTarget === port.key ? " active" : "") + '" ' + attributes + '><span class="port-dot ' +
+        (installed ? "attached" : link ? "linked" : "") + '"></span><span><strong>' + html(port.name) + "</strong><small>" +
+        html(connectionName(port) + " · " + status) + "</small></span>" + (tag === "button" ? icon("port") : "") + "</" + tag + ">";
+    }).join("") + "</div>";
+  }
+
+  function props(entries) {
+    return '<dl class="property-list">' + entries.map(([label, value]) =>
+      '<div class="property"><dt>' + html(label) + "</dt><dd>" + html(value) + "</dd></div>").join("") + "</dl>";
+  }
+
+  function renderSelected(item) {
+    const { part, entity } = item;
+    const pipe = part.kind === "pipe";
+    const active = item.ports.find(port => port.key === activeTarget);
+    const properties = pipe ? props([["Pipe size", "Ø" + M.mm(entity.diameter)], ["Stock limit", M.mm(entity.stock)],
+      ["Start insertion", M.mm(item.startDepth)], ["End insertion", M.mm(item.endDepth)]]) :
+      props(item.ports.map(port => [port.name, "Ø" + M.number(port.diameter) + (port.depth ? " / " + M.mm(port.depth) + " depth" : " mm")]));
+    return '<div class="inspector-card">' +
+      entityHeading(entity, pipe ? "pipe" : entity.shape, pipe ? "Pipe" : entity.category, item.label, pipe ? "pipe-type" : entity.category) +
+      (entity.description ? '<p class="note">' + html(entity.description) + "</p>" : "") +
+      action("transform", "Transform", "transform", "small transform-entry") +
+      "</div>" +
+      (pipe ? '<section class="inspector-block"><h3>Pipe lengths</h3><div class="field-row">' +
+        field("Exposed", boxNumber("span", item.span, "mm", 'min="1" data-edit-length="span"')) +
+        field("Cut length", boxNumber("cut", item.cut, "mm", 'min="1" data-edit-length="cut"')) +
+        '</div><p class="note">Cut length includes both socket insertions.</p><div id="selection-error" class="field-error" role="alert" hidden></div></section>' : "") +
+      '<section class="inspector-block"><h3>' + (pipe ? "Specifications" : "Port sizes and depths") + "</h3>" + properties + "</section>" +
+      '<section class="inspector-block"><h3>Connections</h3>' + portRows(item) +
+      (active ? '<p class="note">Choose a part to place at ' + html(active.name) + ".</p>" : "") + "</section>" +
+      (pipe ? "" : rollControl(part.roll, placedFittingRolls(item), "selected")) +
+      '<div class="footer-actions">' + action("edit-definition", "Catalog entry", "edit", "small") +
+      action("remove-part", "Remove", "trash", "small danger") + "</div>";
+  }
+
+  function renderTransform(item) {
+    const pipe = item.part.kind === "pipe";
+    const offsets = [..."XYZ"].map((axis, index) => field(axis, boxNumber("transform-" + axis, transformDraft.position[index], "mm",
+      'data-placement-axis="' + index + '"'))).join("");
+    const turns = [..."XYZ"].flatMap((axis, index) => [1, -1].map(sign => {
+      const angle = sign > 0 ? "+45°" : "−45°";
+      return '<button type="button" class="axis-' + index + '" data-action="transform-turn" data-axis="' + index + '" data-sign="' + sign +
+        '" aria-label="Rotate ' + angle + ' around ' + axis + '">' + axis + " " + angle + "</button>";
+    })).join("");
+    return '<div class="inspector-card">' + entityHeading(item.entity, pipe ? "pipe" : item.entity.shape, "Transform preview", item.label,
+      pipe ? "pipe-type" : item.entity.category) + "</div>" +
+      (item.runRootId !== item.part.id ? '<section class="inspector-block">' + field("Move", '<select id="transform-scope">' +
+        options([["run", "Connected run"], ["branch", "Selected branch"]], transformDraft.scope) + "</select>") + "</section>" : "") +
+      '<p id="transform-connection" class="note warning" hidden></p>' +
+      '<section class="inspector-block"><h3>Translate (mm)</h3><div class="field-row three transform-offsets">' + offsets + "</div></section>" +
+      '<section class="inspector-block"><h3>Rotate</h3><div class="direction-grid transform-rotation">' + turns +
+      '</div><p class="note">Rotate around the marked ' + (pipe ? "pipe start" : "fitting inlet") + " using the world axes.</p></section>" +
+      '<div id="transform-error" class="field-error" role="alert" hidden></div><div class="footer-actions transform-actions">' +
+      action("apply-transform", "Apply transform", "check", "primary small") + action("reset-transform", "Reset", "", "small") +
+      action("cancel-placement", "Cancel", "", "small") + "</div>";
+  }
+
+  function renderDraft() {
+    const pipe = draft.kind === "pipe";
+    const entity = scene.maps[pipe ? "pipes" : "fittings"].get(draft.entityId);
+    const port = targetPort(draft.target);
+    const axis = M.DIRECTION[directionAt(port)];
+    const fittingChoices = pipe ? [] : draftFittingChoices();
+    const inletChoices = fittingChoices.map(choice => {
+      const inlet = entity.ports.find(port => port.id === choice.inlet);
+      return [inlet.id, inlet.name + " · Ø" + M.number(scene.maps.pipes.get(inlet.pipeId).diameter)];
+    });
+    const rolls = fittingChoices.find(choice => choice.inlet === draft.inlet)?.rolls || [];
+    return '<div class="inspector-card">' + entityHeading(entity, pipe ? "pipe" : entity.shape, "Placing " + draft.kind, "", pipe ? "pipe-type" : entity.category) +
+      '</div><section class="inspector-block"><h3>Placement</h3>' +
+      field("Connect at", '<select id="draft-target">' + listTargetOptions(draft.target) + "</select>") +
+      (inletChoices.length > 1 ? field("Fitting inlet", '<select id="draft-inlet">' + options(inletChoices, draft.inlet) + "</select>") : "") +
+      (port?.vector ? '<p class="note">Direction follows the port' + (axis ? " <strong>" + html(axis.label) + "</strong>" : "") + ".</p>" : "") + "</section>" +
+      (port === M.ORIGIN ? '<section class="inspector-block"><h3>Direction</h3>' + directions(draft.direction) + "</section>" : "") +
+      (pipe ? '<section class="inspector-block"><h3>Pipe lengths</h3>' +
+        field("Enter length as", '<select id="draft-length-mode">' + options([["span", "Exposed"], ["cut", "Cut length"]], draft.lengthMode) + "</select>") +
+        '<div class="field-row draft-lengths">' +
+        field(draft.lengthMode === "span" ? "Exposed" : "Cut length", boxNumber("draft-value", draft.value, "mm", 'id="draft-value" min="1"')) +
+        field(draft.lengthMode === "span" ? "Cut length" : "Exposed", '<input id="draft-counterpart" type="text" readonly value="—">') +
+        '</div><p class="note">Stock limit ' + html(M.mm(entity.stock)) + ".</p></section>" :
+        rollControl(draft.roll, rolls, "draft")) +
+      '<div id="placement-error" class="field-error" role="alert" hidden></div><div class="footer-actions">' +
+      action("place", "Place " + draft.kind, "check", "primary") + action("cancel-placement", "Cancel") + "</div>";
+  }
+
+  function renderAnchorEditor() {
+    const creating = positioningAnchor();
+    const anchorId = anchorDraft.id;
+    const attached = scene.anchors.get(anchorId)?.ports.some(port => scene.links.has(port.key));
+    const rows = anchorDraft.ports.map((port, index) => {
+      const key = M.anchorKey(anchorId, port.id);
+      const run = scene.links.get(key);
+      const present = scene.ports.has(key);
+      const choose = present && !run ? action("target", activeTarget === key ? "Selected port" : "Use port", "port", "small",
+        'data-target="' + html(key) + '"' + (activeTarget === key ? ' disabled' : "")) : "";
+      const remove = !run && anchorDraft.ports.length > 1 ? action("remove-anchor-port", "Remove", "trash", "small danger",
+        'data-id="' + html(port.id) + '" aria-label="Remove port ' + (index + 1) + '"') : "";
+      return '<details class="catalog-disclosure anchor-port" data-anchor-port="' + html(port.id) + '" name="anchor-ports"' +
+        (anchorExpanded === port.id ? " open" : "") + "><summary>" + icon("port") + "<strong>Port " + (index + 1) +
+        '</strong><small data-anchor-summary>' + html(anchorPortSummary(port)) + "</small>" + icon("chevron") + "</summary>" +
+        '<div class="port-fields"><div class="anchor-direction-pickers">' + anchorDirectionPicker("Run direction", "direction", port.direction) +
+        anchorDirectionPicker("Offset toward", "offsetDirection", port.offsetDirection) + "</div>" +
+        field("Separation from anchor", boxNumber("anchor-separation", Number.isFinite(port.separation) ? port.separation : "", "mm",
+          'min="0" data-anchor-field="separation"')) +
+        (run ? '<p class="note">Starts ' + html(run.item.label + " · " + run.item.entity.name) + ".</p>" : "") +
+        (choose || remove ? '<div class="anchor-port-actions">' + choose + remove + "</div>" : "") + "</div></details>";
+    });
+    return '<div class="inspector-card">' + entityHeading({ name: anchorLabel() }, "anchor", creating ? "Add anchor" : "Run anchor", "", "specialized") +
+      '</div><section class="inspector-block"><h3>Position (mm)</h3><div class="field-row three anchor-position">' +
+      anchorDraft.position.map((coordinate, index) => field("XYZ"[index], boxNumber("anchor-coordinate",
+        Number.isFinite(coordinate) ? coordinate : "", "mm", 'data-placement-axis="' + index + '"'))).join("") + "</div>" +
+      (creating ? '<p class="note">Click the view to position the anchor, or enter its coordinates.</p>' : "") +
+      '</section><section class="inspector-block"><div class="port-form-title anchor-port-title"><h3>Start ports</h3>' +
+      action("add-anchor-port", "Add port", "plus", "small", anchorDraft.ports.length >= 2000 ? "disabled" : "") +
+      '</div><p class="note" id="anchor-axis-help">Two axes make a 45° diagonal. A third replaces the oldest.</p><div class="anchor-port-list">' + rows.join("") + "</div></section>" +
+      '<div id="anchor-error" class="field-error" role="alert" hidden></div><div class="footer-actions anchor-placement-actions">' +
+      action("save-anchor", creating ? "Place anchor" : "Save anchor", "check", "primary") +
+      action("cancel-placement", creating ? "Cancel" : "Close") + "</div>" +
+      (!creating ? '<div class="footer-actions">' + action("remove-anchor", "Remove anchor", "trash", "small danger",
+        attached ? 'disabled title="Remove the runs connected to this anchor first"' : "") + "</div>" : "");
+  }
+
+  function renderOutliner() {
+    const rows = [...scene.items.values()].map(item => '<button class="layout-row ' + (selected === item.part.id ? "active" : "") +
+      '" data-action="select-part" data-id="' + html(item.part.id) + '">' +
+      iconBox(item.part.kind === "pipe" ? "pipe" : item.entity.shape, entityTone(item.part.kind === "pipe" ? "pipes" : "fittings", item.entity)) +
+      "<span><strong>" + html(item.label + " · " + item.entity.name) + "</strong><small>" +
+      html(item.part.kind === "pipe" ? M.mm(item.span) + " exposed" : plural(item.ports.length, "port")) + "</small></span></button>");
+    for (const anchor of scene.anchors.values()) {
+      rows.push('<button class="layout-row" data-action="select-anchor" data-id="' + html(anchor.definition.id) + '">' +
+        iconBox("anchor", "specialized") + "<span><strong>" + html(anchor.label) + "</strong><small>" +
+        html(plural(anchor.ports.length, "start port")) + "</small></span></button>");
+    }
+    return rows.length ? '<div class="layout-list">' + rows.join("") + "</div>" : '<p class="empty-text">Placed parts will appear here.</p>';
+  }
+
+  function renderInspector() {
+    const item = scene.items.get(selected);
+    $("#inspector-subtitle").textContent = draft ? "Preview and place a component" : anchorDraft || transformDraft ? placementStepLabel() :
+      inspector === "layout" ? "Placed components and anchors" : "Dimensions and connections";
+    $('[data-action="toggle-layout"]').setAttribute("aria-pressed", inspector === "layout");
+    $("#inspector-body").innerHTML = inspector === "layout" ? renderOutliner() : draft ? renderDraft() : anchorDraft ? renderAnchorEditor() :
+      transformDraft ? renderTransform(item) : item ? renderSelected(item) :
+      '<div class="help-box"><strong>' + (scene.items.size || scene.anchors.size ? "Select a component" : "Origin is ready") + '</strong><p class="note">' +
+      (scene.items.size || scene.anchors.size ? "Select a port in the layout to start or continue a run." :
+        "Choose a pipe or fitting to start a layout at X 0, Y 0, Z 0.") + "</p></div>";
+  }
+
+  function render(preserveInspector = false) {
+    $("#project-name").textContent = project.name;
+    $("#undo").disabled = !undoHistory.length;
+    $("#redo").disabled = !redoHistory.length;
+    $("#scene-count").textContent = plural(scene.items.size, "component");
+    $("#port-count").textContent = plural(scene.open.length, "open port");
+    $("#port-count").classList.toggle("open-port-count", !!scene.open.length);
+    $("#blank-hint").hidden = scene.items.size > 0 || scene.anchors.size > 0 || !!draft || !!anchorDraft;
+    $('[data-action="new-anchor"]').setAttribute("aria-pressed", String(positioningAnchor()));
+    const saveStatus = $("#save-status");
+    saveStatus.classList.toggle("warning", !storageWorks);
+    saveStatus.lastElementChild.textContent = storageWorks ? "Saved locally" : "Local storage unavailable";
+    renderPalette();
+    if (!preserveInspector) renderInspector();
+    refreshPreview();
+    if (finalDialog.open) renderFinal();
+  }
+
+  function openCatalog(type = catalog.type, entityId = null) {
+    catalog.type = type;
+    catalog.id = entityId || scene.maps[type].get(catalog.id)?.id || project.schema[type][0]?.id || null;
+    catalog.fresh = null;
+    catalog.edited = null;
+    catalog.error = "";
+    setCatalogListOpen(false);
+    if (!catalogDialog.open) catalogDialog.showModal();
+    renderCatalog(true);
+  }
+
+  function catalogEntry() {
+    return catalog.fresh || catalog.edited || scene.maps[catalog.type].get(catalog.id) || null;
+  }
+
+  function setCatalogListOpen(open) {
+    $('[data-action="catalog-list"]').setAttribute("aria-expanded", String(open));
+  }
+
+  function renderCatalog(resetList = false) {
+    const { type, id, fresh } = catalog;
+    const list = $("#catalog-list");
+    const top = resetList ? 0 : list.scrollTop;
+    const entry = catalogEntry();
+    for (const button of $("#catalog-tabs").querySelectorAll("button")) button.setAttribute("aria-pressed", button.dataset.tab === type);
+    $("#catalog-new").innerHTML = icon("plus") + "Add " + ENTITY_LABELS[type];
+    $("#catalog-list-label").textContent = entry && !fresh ? entry.name : "Choose entry";
+    list.innerHTML = project.schema[type].map(entity =>
+      paletteCard(type, entity, 'data-action="catalog-select" data-id="' + html(entity.id) + '"', !fresh && id === entity.id)).join("") ||
+      '<p class="empty-text">No entries yet.</p>';
+    list.scrollTop = top;
+    const active = resetList && list.querySelector('[aria-pressed="true"]');
+    if (active && list.clientHeight) {
+      const viewport = list.getBoundingClientRect();
+      const bounds = active.getBoundingClientRect();
+      if (bounds.top < viewport.top) list.scrollTop += bounds.top - viewport.top;
+      else if (bounds.bottom > viewport.bottom) list.scrollTop += bounds.bottom - viewport.bottom;
+    }
+    renderCatalogForm(entry);
+  }
+
+  function pipeOptions(selectedId) {
+    return project.schema.pipes.length ? project.schema.pipes.map(pipe =>
+      option(pipe.id, pipe.name + " · " + M.mm(pipe.stock) + " stock", selectedId)).join("") : option("", "Add a pipe size first");
+  }
+
+  function attachmentOptions(port) {
+    const diameter = scene.maps.pipes.get(port.pipeId)?.diameter;
+    return project.schema.attachments.filter(entity => {
+      const matching = M.compatible({ diameter, connection: port.connection }, {
+        diameter: scene.maps.pipes.get(entity.pipeId)?.diameter, connection: entity.connection,
+      });
+      return matching || entity.id === port.suggestedAttachmentId;
+    }).map(item => option(item.id, item.name, port.suggestedAttachmentId)).join("");
+  }
+
+  function catalogPort(port, entry, open) {
+    const prefix = "port-" + port.id + "-";
+    const pipe = scene.maps.pipes.get(port.pipeId);
+    const socket = port.connection === "socket";
+    const offsets = M.portPositionMm(port, pipe?.diameter || 1);
+    const depthInMm = M.portDepthMm(port, pipe?.diameter || 1);
+    const existingPort = scene.maps.fittings.get(entry.id)?.ports.some(saved => saved.id === port.id);
+    const canSize = catalog.fresh || !existingPort;
+    const input = (label, name, value, limit) => field(label, textInput(prefix + name, value, limit));
+    const select = (label, name, choices, extra = "") => field(label, '<select name="' + prefix + name + '" ' + extra + ">" + choices + "</select>");
+    const count = entry.ports.length;
+    return '<details class="catalog-port catalog-disclosure" name="fitting-ports" data-port="' + html(port.id) + '"' + (open ? " open" : "") + '><summary>' +
+      icon("port") + "<strong>" + html(port.name) + "</strong><small>" + html(M.CONNECTIONS[port.connection] + (pipe ? " · Ø" + M.number(pipe.diameter) : "")) +
+      "</small>" + icon("chevron") + "</summary>" +
+      '<div class="port-fields"><div class="field-row">' + input("Port name", "name", port.name, 42) +
+      select("Pipe size", "pipe", pipeOptions(port.pipeId), canSize ? 'data-reload-port="true"' : "disabled") + "</div>" +
+      '<div class="field-row">' + select("Connection", "connection", options(Object.entries(M.CONNECTIONS), port.connection), 'data-reload-port="true"') +
+      select("Outward direction", "direction", directionOptions(port.direction)) + "</div>" +
+      '<div class="field-row">' + select("Port offset scaling", "pos-unit", options([["mm", "Fixed"], ["diameters", "Scale with pipe size"]], port.position.unit)) +
+      select("Suggested attachment", "attachment", option("", "None", port.suggestedAttachmentId || "") + attachmentOptions(port)) + "</div>" +
+      '<div class="field-row three">' + offsets.map((coordinate, index) =>
+        field("XYZ"[index] + " offset", boxNumber(prefix + "pos" + index, coordinate))).join("") + "</div>" +
+      (socket ? '<div class="field-row">' +
+        select("Insertion depth unit", "depth-unit", options([["mm", "Millimeters"], ["percent", "% of diameter"]], port.depth.unit), 'data-depth-unit="' + port.depth.unit + '"') +
+        field("Insertion depth", '<input type="number" name="' + prefix + 'depth" data-depth-value inputmode="' +
+          (port.depth.unit === "mm" ? "numeric" : "decimal") + '" step="' + (port.depth.unit === "mm" ? "1" : "any") +
+          '" min="0" value="' + html(port.depth.value) + '">') + '</div><p class="note depth-preview" data-depth-preview>Effective insertion ' +
+        html(M.mm(depthInMm)) + ".</p>" : "") +
+      (count > 1 ? action("delete-port", "Remove port", "trash", "small danger", 'data-port="' + html(port.id) + '"') : "") +
+      "</div></details>";
+  }
+
+  function readCatalogForm(entry = catalogEntry()) {
+    const form = $("#catalog-form");
+    if (!form || !entry) return null;
+    const value = name => form.elements.namedItem(name)?.value ?? "";
+    const numeric = name => value(name).trim() === "" ? NaN : Number(value(name));
+    const next = { ...entry, name: value("name").trim(), description: value("description").trim() };
+    if (catalog.type === "pipes") return { ...next, diameter: numeric("diameter"), stock: numeric("stock") };
+    if (catalog.type === "attachments") return { ...next, pipeId: value("pipe"), shape: value("shape"), connection: value("connection") };
+    const ports = entry.ports.map(port => {
+      const prefix = "port-" + port.id + "-";
+      const connection = value(prefix + "connection");
+      const suggestedAttachmentId = value(prefix + "attachment");
+      const pipeId = value(prefix + "pipe");
+      const positionUnit = value(prefix + "pos-unit");
+      const offsets = [0, 1, 2].map(i => numeric(prefix + "pos" + i));
+      if (offsets.some(offset => !Number.isInteger(offset))) throw new Error(port.name + " offsets must be in whole millimeters.");
+      const previousDiameter = scene.maps.pipes.get(port.pipeId)?.diameter || 1;
+      const nextDiameter = scene.maps.pipes.get(pipeId)?.diameter || 1;
+      let coordinates = offsets;
+      if (positionUnit === "diameters") {
+        if (port.position.unit === "diameters") {
+          const originalOffsets = M.portPositionMm(port, previousDiameter);
+          coordinates = offsets.map((offset, i) => offset === originalOffsets[i] ? port.position.coordinates[i] : offset / previousDiameter);
+        } else {
+          coordinates = offsets.map(offset => offset / nextDiameter);
+        }
+      }
+      return {
+        id: port.id, name: value(prefix + "name").trim(), pipeId, connection, direction: value(prefix + "direction"),
+        position: { unit: positionUnit, coordinates },
+        depth: { unit: value(prefix + "depth-unit") || "percent", value: form.elements.namedItem(prefix + "depth") ? numeric(prefix + "depth") : 0 },
+        ...(suggestedAttachmentId ? { suggestedAttachmentId } : {}),
+      };
+    });
+    return { ...next, shape: value("shape"), category: value("category"), ports };
+  }
+
+  function renderCatalogForm(entry, openPorts) {
+    const editor = $("#catalog-editor");
+    const previousScroll = openPorts ? editor.querySelector(".catalog-form-scroll")?.scrollTop || 0 : 0;
+    const remarksOpen = openPorts && editor.querySelector(".catalog-remarks")?.open;
+    const referencesOpen = openPorts && editor.querySelector(".catalog-references")?.open;
+    if (!entry) {
+      editor.innerHTML = '<p class="empty-text">Choose an entry or add a ' + ENTITY_LABELS[catalog.type] + ".</p>";
+      return;
+    }
+    const { type, fresh } = catalog;
+    const uses = fresh ? [] : M.references(project, type, entry.id);
+    const parent = entry.parentId && scene.maps[type].get(entry.parentId);
+    const label = ENTITY_LABELS[type];
+    const heading = fresh ? parent ? "New derivative of " + parent.name : "New " + label : entry.name;
+    let fields = "";
+    if (type === "pipes") {
+      fields = '<div class="field-row">' + field("Diameter", boxNumber("diameter", entry.diameter, "mm", 'min="1"')) +
+        field("Stock length", boxNumber("stock", entry.stock, "mm", 'min="1"')) + "</div>";
+    } else if (type === "attachments") {
+      fields = '<div class="field-row">' +
+        field("Pipe size", '<select name="pipe">' + pipeOptions(entry.pipeId) + "</select>") +
+        field("Connection", '<select name="connection">' + options(Object.entries(M.CONNECTIONS), entry.connection) + "</select>") + "</div>" +
+        field("Shape", '<select name="shape">' + options(Object.entries(M.ATTACHMENT_SHAPES), entry.shape) + "</select>");
+    } else {
+      const expanded = new Set(openPorts || []);
+      fields = '<div class="field-row">' +
+        field("Category", '<select name="category">' + options([["fundamental", "Fundamental"], ["specialized", "Specialized"]], entry.category) + "</select>") +
+        field("Shape", '<select name="shape">' + options(Object.entries(M.SHAPES), entry.shape) + "</select>") + "</div>" +
+        (fresh && !entry.parentId ? '<div class="entry-actions">' + action("template-ports", "Use shape's default ports", "", "small") + "</div>" : "") +
+        '<div class="catalog-ports"><div class="port-form-title"><h3>Ports</h3>' +
+        action("add-port", "Add port", "plus", "small", entry.ports.length >= 8 ? "disabled" : "") + "</div>" +
+        (!fresh ? '<p class="note">Create a size variant to change the pipe size of an existing port.</p>' : "") +
+        entry.ports.map(port => catalogPort(port, entry, expanded.has(port.id))).join("") + "</div>";
+    }
+    editor.innerHTML = '<form id="catalog-form" class="catalog-form" novalidate><div class="catalog-form-scroll" tabindex="0" role="region" aria-label="Entry fields">' +
+      '<div class="entry-actions"><h3>' + iconBox(type === "pipes" ? "pipe" : entry.shape, entityTone(type, entry)) +
+      '<span>' + html(heading) + "</span></h3>" + (fresh ? "" :
+        action("catalog-duplicate", "Duplicate", "duplicate", "small") +
+        (type === "fittings" && entry.category === "fundamental" ? action("catalog-variant", "Create size variant", "plus", "small") : "") +
+        action("catalog-delete", "Delete", "trash", "small danger", uses.length ? 'disabled title="This entry is in use"' : "")) + "</div>" +
+      (uses.length ? '<details class="catalog-disclosure catalog-references warning"' + (referencesOpen ? " open" : "") + '><summary>' +
+        icon("warning") + "<strong>In use</strong><small>" + html(plural(uses.length, "reference")) + "</small>" + icon("chevron") +
+        '</summary><ul class="issue-list">' + uses.map(use => "<li>" + html(use) + "</li>").join("") + "</ul></details>" : "") +
+      field("Name", textInput("name", entry.name, 72, "required")) + fields +
+      '<details class="catalog-disclosure catalog-remarks"' + (remarksOpen ? " open" : "") + '><summary>' + icon("edit") +
+      "<strong>Description / remarks</strong>" + icon("chevron") + '</summary><div class="port-fields"><textarea class="remarks-input" name="description" aria-label="Description / remarks" maxlength="1000" placeholder="Material, standard, supplier, or other notes">' +
+      html(entry.description) + '</textarea></div></details></div><div id="catalog-error" class="field-error" role="alert"' + (catalog.error ? "" : " hidden") + ">" +
+      html(catalog.error) + '</div><div class="dialog-foot">' +
+      (fresh ? action("catalog-cancel", "Cancel") : "") + '<button class="button primary" type="submit">' + icon("check") +
+      (fresh ? "Add to catalog" : "Save changes") + "</button></div></form>";
+    editor.querySelector(".catalog-form-scroll").scrollTop = previousScroll;
+  }
+
+  function availableName(type, proposed) {
+    const set = new Set(project.schema[type].map(entity => entity.name.toLocaleLowerCase()));
+    if (!set.has(proposed.toLocaleLowerCase())) return proposed;
+    for (let count = 2; ; count++) {
+      const candidate = proposed.slice(0, 68) + " " + count;
+      if (!set.has(candidate.toLocaleLowerCase())) return candidate;
+    }
+  }
+
+  function newCatalogEntry(mode) {
+    const { type } = catalog;
+    const entry = catalogEntry();
+    const identity = { id: M.id(), name: "", description: "" };
+    let fresh;
+    if (mode !== "new" && entry) {
+      const name = mode === "variant" ? (entry.shape === "tee" ? "Reducing tee" : entry.name.slice(0, 63) + " variant") : entry.name.slice(0, 65) + " copy";
+      fresh = { ...M.clone(entry), ...identity, parentId: entry.id, name: availableName(type, name), description: entry.description };
+    } else {
+      const pipeId = project.schema.pipes[0]?.id || "";
+      if (type === "pipes") fresh = { ...identity, diameter: 20, stock: 3000 };
+      else if (type === "attachments") fresh = { ...identity, pipeId, shape: "tap", connection: "male" };
+      else fresh = { ...identity, shape: "coupler", category: "fundamental", ports: M.templatePorts("coupler", pipeId) };
+    }
+    catalog.fresh = fresh;
+    catalog.edited = null;
+    catalog.error = "";
+    setCatalogListOpen(false);
+    renderCatalog();
+    $("#catalog-form [name=name]")?.focus();
+    $("#catalog-form [name=name]")?.select();
+  }
+
+  function saveCatalog() {
+    const type = catalog.type;
+    try {
+      const entry = readCatalogForm();
+      const index = project.schema[type].findIndex(entity => entity.id === entry.id);
+      mutate(next => {
+        if (index < 0) next.schema[type].push(entry);
+        else next.schema[type][index] = entry;
+      });
+      catalog.fresh = null;
+      catalog.edited = null;
+      catalog.id = entry.id;
+      catalog.error = "";
+      renderCatalog();
+      toast(entry.name + " saved to the catalog.");
+    } catch (error) {
+      showCatalogError(error);
+    }
+  }
+
+  function showCatalogError(error) {
+    const fieldError = $("#catalog-error");
+    fieldError.hidden = false;
+    fieldError.textContent = errorText(error);
+  }
+
+  function refreshDepthPreview(portFields) {
+    const depth = portFields.querySelector("[data-depth-value]");
+    const unit = portFields.querySelector("[data-depth-unit]").value;
+    const pipe = scene.maps.pipes.get(portFields.querySelector('select[name$="-pipe"]').value);
+    const preview = portFields.querySelector("[data-depth-preview]");
+    preview.textContent = pipe && depth.value !== "" && depth.validity.valid ? "Effective insertion " +
+      M.mm(M.portDepthMm({ connection: "socket", depth: { unit, value: depth.valueAsNumber } }, pipe.diameter)) + "." : "Enter a valid insertion depth.";
+  }
+
+  function changeDepthUnit(control) {
+    const portFields = control.closest("[data-port]");
+    const depth = portFields.querySelector("[data-depth-value]");
+    const pipe = scene.maps.pipes.get(portFields.querySelector('select[name$="-pipe"]').value);
+    if (pipe && depth.value !== "" && depth.validity.valid) {
+      const effective = M.portDepthMm({ connection: "socket", depth: { unit: control.dataset.depthUnit, value: depth.valueAsNumber } }, pipe.diameter);
+      depth.value = control.value === "mm" ? effective : Number((effective * 100 / pipe.diameter).toFixed(6));
+    }
+    depth.step = control.value === "mm" ? "1" : "any";
+    depth.inputMode = control.value === "mm" ? "numeric" : "decimal";
+    control.dataset.depthUnit = control.value;
+    refreshDepthPreview(portFields);
+  }
+
+  function deleteCatalog() {
+    const { type, id } = catalog;
+    const entry = scene.maps[type].get(id);
+    const uses = M.references(project, type, id);
+    if (!entry || uses.length) return;
+    showSmall("Delete catalog entry", '<p>Delete ' + html(entry.name) + ' from the catalog? You can restore it with Undo.</p>',
+      "Delete entry", () => {
+        mutate(next => { next.schema[type] = next.schema[type].filter(item => item.id !== id); });
+        catalog.id = project.schema[type][0]?.id || null;
+        catalog.edited = null;
+        renderCatalog();
+        toast("Deleted " + entry.name + ".");
+      }, true);
+  }
+
+  function modifyPorts(operation, portId) {
+    let entry;
+    try { entry = readCatalogForm(); }
+    catch (error) { showCatalogError(error); return; }
+    const opened = [...document.querySelectorAll(".catalog-port[open]")].map(port => port.dataset.port);
+    const firstPipeId = project.schema.pipes[0]?.id || "";
+    if (operation === "template") {
+      entry.ports = M.templatePorts(entry.shape, entry.ports[0]?.pipeId || firstPipeId);
+      opened.splice(0, opened.length, entry.ports[0].id);
+    } else if (operation === "add") {
+      const port = M.templatePorts("coupler", firstPipeId)[1];
+      port.id = M.id();
+      port.name = "Port " + (entry.ports.length + 1);
+      entry.ports.push(port);
+      opened.splice(0, opened.length, port.id);
+    } else {
+      entry.ports = entry.ports.filter(port => port.id !== portId);
+    }
+    if (catalog.fresh) catalog.fresh = entry;
+    else catalog.edited = entry;
+    catalog.error = "";
+    renderCatalogForm(entry, opened);
+    if (operation === "add") $("#catalog-editor").querySelector(".catalog-port[open]")?.scrollIntoView({ block: "nearest" });
+  }
+
+  function attachmentsFor(port) {
+    return project.schema.attachments.filter(entity => M.compatible(port, {
+      connection: entity.connection,
+      diameter: scene.maps.pipes.get(entity.pipeId).diameter,
+    }));
+  }
+
+  function table(headings, rows) {
+    return '<div class="schedule-wrap"><table class="summary-table"><thead><tr>' + headings.map(heading => "<th>" + html(heading) + "</th>").join("") +
+      "</tr></thead><tbody>" + rows.map(row => "<tr>" + row.map(cell => "<td>" + html(cell) + "</td>").join("") + "</tr>").join("") +
+      "</tbody></table></div>";
+  }
+
+  function renderFinal() {
+    const stats = M.report(scene);
+    const summary = [["Pipe cut length", M.mm(stats.cut)], ["Total stock length", M.mm(stats.stock)],
+      ["Fittings", stats.fittingCount], ["Attachments", stats.attachmentCount]];
+    const compatible = [...scene.open, ...[...scene.assigned.values()].map(installed => installed.port)]
+      .map(port => ({ port, choices: attachmentsFor(port) })).filter(item => item.choices.length);
+    const metrics = '<div class="final-metrics">' + summary.map(([label, value]) =>
+      '<div class="metric"><strong>' + html(value) + "</strong><span>" + html(label) + "</span></div>").join("") + "</div>";
+    const attachmentRows = compatible.map(({ port, choices }) => {
+      const value = scene.assigned.get(port.key)?.entity.id || "";
+      return '<label class="final-attachment"><span><strong>' + html(portName(port)) + "</strong><small>" +
+        html(connectionName(port) + " · Ø" + M.mm(port.diameter)) + '</small></span><select data-attach-port="' + html(port.key) +
+        '">' + option("", "No attachment", value) +
+        choices.map(entity => option(entity.id, entity.name + (port.suggestedAttachmentId === entity.id ? " (suggested)" : ""), value)).join("") + "</select></label>";
+    }).join("");
+    const pipes = stats.pipes.map(item => [item.label, item.entity.name, M.mm(item.span), M.mm(item.cut), M.mm(item.entity.stock)]);
+    const fittings = [...stats.fittings.map(row => [row.entity.name, "Fitting", row.count]),
+      ...stats.attachments.map(row => [row.entity.name, "Attachment", row.count])];
+    const issues = M.pipeClearances(scene);
+    const unresolved = scene.open.map(port => '<li class="issue-row open-port-issue">' + icon("port") +
+      "<span>" + html(portName(port) + " · " + connectionName(port) + " · Ø" + M.mm(port.diameter)) + "</span></li>");
+    unresolved.push(...issues.map(warning => '<li class="issue-row warning">' + icon("warning") + "<span>" + html(warning) + "</span></li>"));
+    $("#final-project-name").textContent = project.name;
+    $("#final-body").innerHTML = metrics +
+      '<p class="note">' + (stats.pipeCount ? "Stock total allocates one stock length to each placed pipe cut." : "Place pipes to calculate a cut and stock total.") + "</p>" +
+      '<section class="final-section"><h3>Install attachments</h3>' +
+      (attachmentRows || '<p class="note">There are no ports with a compatible catalog attachment.</p>') + "</section>" +
+      '<details class="final-section" open><summary>Pipe cut list (' + stats.pipeCount + ")</summary>" +
+      (pipes.length ? table(["ID", "Pipe", "Exposed", "Cut", "Stock"], pipes) : '<p class="note">No pipes placed.</p>') + "</details>" +
+      '<details class="final-section" open><summary>Entity counts</summary>' +
+      (fittings.length ? table(["Entity", "Type", "Count"], fittings) : '<p class="note">No fittings or attachments installed.</p>') + "</details>" +
+      '<details class="final-section" open><summary>Open ports and warnings (' + unresolved.length + ")</summary>" +
+      (unresolved.length ? '<ul class="issue-list final-issues">' + unresolved.join("") + "</ul>" : '<p class="note">No open ports or pipe overlaps found.</p>') + "</details>";
+  }
+
+  function setAttachment(portKey, entityId) {
+    const port = scene.ports.get(portKey);
+    if (!port) return;
+    const entity = scene.maps.attachments.get(entityId);
+    mutate(next => {
+      next.layout.attachments = next.layout.attachments.filter(item => M.key(item.partId, item.portId) !== portKey);
+      if (entity) next.layout.attachments.push({ partId: port.item.part.id, portId: port.id, entityId: entity.id });
+    });
+    const control = [...document.querySelectorAll("[data-attach-port]")].find(select => select.dataset.attachPort === portKey);
+    control?.focus({ preventScroll: true });
+  }
+
+  function download(bytes, filename, type) {
+    const link = document.createElement("a");
+    const url = URL.createObjectURL(new Blob([bytes], { type }));
+    link.href = url;
+    link.download = filename;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
+
+  function basename(name) {
+    return name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64) || "pipework";
+  }
+
+  function saveFile(data, filename) {
+    download(JSON.stringify(data, null, 2) + "\n", filename, "application/json");
+    toast("Exported " + filename + ".");
+  }
+
+  function savePdf() {
+    try {
+      const bytes = M.createPdf(project, scene);
+      download(bytes, basename(project.name) + ".pdf", "application/pdf");
+      toast("Exported layered PDF.");
+    } catch (error) {
+      toast("PDF export failed. " + errorText(error), "error");
+    }
+  }
+
+  function showSmall(title, contents, submitLabel, handler, danger = false) {
+    smallSubmit = handler;
+    smallDialog.innerHTML = '<header class="dialog-head"><h2 id="small-title">' + html(title) +
+      '</h2><button class="icon-button" data-action="close-dialog" aria-label="Close">' + icon("close") +
+      '</button></header><form id="small-form"><div class="small-content">' + contents +
+      '<div id="small-error" class="field-error" role="alert" hidden></div></div><div class="dialog-foot">' +
+      action("close-dialog", handler ? "Cancel" : "Close") +
+      (handler ? '<button type="submit" class="button ' + (danger ? "danger" : "primary") + '">' + html(submitLabel) + "</button>" : "") +
+      "</div></form>";
+    if (!smallDialog.open) smallDialog.showModal();
+  }
+
+  function shortcutButton(entry) {
+    return '<button type="button" class="keycap shortcut-binding" data-action="shortcut-bind" data-id="' + entry.id +
+      '" aria-label="Assign shortcut for ' + html(entry.label) + '" aria-pressed="false">' + html(Keys.format(bindings[entry.id])) + "</button>";
+  }
+
+  function openShortcuts() {
+    assigningKey = null;
+    shortcutFeedback("");
+    const [free, ...groups] = Keys.groups;
+    const axes = ["X", "Y", "Z"].map((axis, i) => '<tr><th scope="row" class="shortcut-axis-' + i + '">' + axis + "</th><td>" +
+      shortcutButton(free.entries[i * 2]) + "</td><td>" + shortcutButton(free.entries[i * 2 + 1]) + "</td></tr>");
+    const sections = groups.map(group => '<details class="catalog-disclosure shortcut-section"><summary><strong>' + html(group.label) +
+      "</strong>" + icon("chevron") + '</summary><div class="shortcut-rows">' +
+      group.entries.map(entry => '<div class="shortcut-row"><span>' + html(entry.label) + "</span>" + shortcutButton(entry) + "</div>").join("") +
+      "</div></details>");
+    const stepToggle = Keys.byId.get("toggle-step");
+    $("#shortcuts-body").innerHTML = '<section class="shortcut-free"><h3>Free placement</h3><p class="note">Fine movement uses 1 mm steps. Coarse movement uses 10 mm steps. Keep focus outside input fields.</p>' +
+      '<table class="shortcut-axes"><thead><tr><th scope="col">Axis</th><th scope="col">Increase</th><th scope="col">Decrease</th></tr></thead><tbody>' +
+      axes.join("") + '</tbody></table><div class="shortcut-row"><span>' + html(stepToggle.label) + "</span>" + shortcutButton(stepToggle) +
+      "</div></section>" + sections.join("") +
+      '<details class="catalog-disclosure shortcut-section"><summary><strong>Mouse and touch</strong>' + icon("chevron") +
+      '</summary><dl class="shortcut-rows shortcut-gestures"><div class="shortcut-row"><dt>Orbit</dt><dd>Drag</dd></div>' +
+      '<div class="shortcut-row"><dt>Pan</dt><dd>Shift + drag</dd></div><div class="shortcut-row"><dt>Zoom</dt><dd>Scroll or pinch</dd></div></dl></details>';
+    shortcutsDialog.showModal();
+  }
+
+  function shortcutFeedback(message, warning = false) {
+    const feedback = $("#shortcut-feedback");
+    feedback.textContent = message;
+    feedback.hidden = !message;
+    feedback.classList.toggle("warning", warning);
+  }
+
+  function refreshShortcutButtons() {
+    for (const button of shortcutsDialog.querySelectorAll('[data-action="shortcut-bind"]')) {
+      const active = button.dataset.id === assigningKey;
+      button.setAttribute("aria-pressed", String(active));
+      button.textContent = active ? "Press a key" : Keys.format(bindings[button.dataset.id]);
+    }
+  }
+
+  function updateShortcutHints() {
+    const hint = $("#shortcuts-key");
+    hint.textContent = bindings.shortcuts ? Keys.format(bindings.shortcuts) : "";
+    hint.hidden = !bindings.shortcuts;
+    for (const [action, ids] of [["undo", ["undo"]], ["redo", ["redo", "redo-alt"]], ["fit", ["fit"]]]) {
+      const button = $('[data-action="' + action + '"]');
+      const keys = ids.map(id => bindings[id]).filter(Boolean).map(Keys.format);
+      const label = button.getAttribute("aria-label");
+      button.title = keys.length ? label + " (" + keys.join(" / ") + ")" : label;
+    }
+  }
+
+  function persistShortcuts() {
+    assigningKey = null;
+    refreshShortcutButtons();
+    updateShortcutHints();
+    try {
+      localStorage.setItem(KEY_STORAGE, JSON.stringify(bindings));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function saveShortcuts(message) {
+    if (persistShortcuts()) shortcutFeedback(message);
+    else shortcutFeedback(message + " This change is available for the current tab.", true);
+  }
+
+  function beginShortcutAssignment(id) {
+    assigningKey = id;
+    refreshShortcutButtons();
+    shortcutFeedback("Press a key. Use Esc to cancel or Backspace to clear the assignment.");
+  }
+
+  function captureShortcut(event) {
+    if (!assigningKey) return;
+    if (event.key === "Tab") {
+      assigningKey = null;
+      refreshShortcutButtons();
+      shortcutFeedback("");
+      return;
+    }
+    const pressed = Keys.fromEvent(event);
+    if (!pressed) return;
+    event.preventDefault();
+    if (event.repeat) return;
+    if (pressed === "Escape") {
+      assigningKey = null;
+      refreshShortcutButtons();
+      shortcutFeedback("Assignment canceled.");
+      return;
+    }
+    const binding = pressed === "Backspace" ? null : pressed;
+    const conflict = Keys.conflict(bindings, assigningKey, binding);
+    if (conflict) {
+      shortcutFeedback(Keys.format(binding) + " is already assigned to " + conflict.label + " in " + conflict.group + ".", true);
+      return;
+    }
+    const entry = Keys.byId.get(assigningKey);
+    bindings[entry.id] = binding;
+    saveShortcuts(binding ? entry.label + " uses " + Keys.format(binding) + "." : entry.label + " is unassigned.");
+  }
+
+  function updateLengths(input) {
+    const item = scene.items.get(selected);
+    if (!item || item.part.kind !== "pipe") return;
+    try {
+      const mode = input.dataset.editLength;
+      const value = input.value === "" ? NaN : Number(input.value);
+      const next = M.clone(project);
+      next.layout.parts.find(part => part.id === item.part.id).length = { mode, value };
+      replace(next, null, M.resolve(next), true);
+      const updated = scene.items.get(selected);
+      for (const field of document.querySelectorAll("[data-edit-length]")) field.value = updated[field.dataset.editLength];
+      $("#selection-error").hidden = true;
+    } catch (error) {
+      input.value = item[input.dataset.editLength];
+      const warning = $("#selection-error");
+      warning.hidden = false;
+      warning.textContent = errorText(error);
+    }
+  }
+
+  function setFittingRoll(context, roll) {
+    if (context === "draft" && draft?.kind === "fitting") {
+      draft.roll = roll;
+      render();
+      return;
+    }
+    const item = scene.items.get(selected);
+    if (item?.part.kind !== "fitting" || item.part.roll === roll) return;
+    try {
+      const next = projectWithRoll(item.part.id, roll);
+      replace(next, null, M.resolve(next, scene.maps));
+    } catch (error) {
+      toast(errorText(error), "error");
+    }
+  }
+
+  function turnFitting(context, delta) {
+    let current;
+    let rolls;
+    if (context === "draft" && draft?.kind === "fitting") {
+      const choice = draftFittingChoices().find(group => group.inlet === draft.inlet);
+      rolls = choice?.rolls || [];
+      current = draft.roll;
+    } else {
+      const item = scene.items.get(selected);
+      if (item?.part.kind !== "fitting") return;
+      rolls = placedFittingRolls(item);
+      current = item.part.roll;
+    }
+    if (rolls.length < 2) return;
+    const index = (rolls.indexOf(current) + delta + rolls.length) % rolls.length;
+    setFittingRoll(context, rolls[index]);
+  }
+
+  function setDirection(direction) {
+    if (!draft || draft.target !== M.ORIGIN.key) return;
+    draft.direction = direction;
+    render();
+  }
+
+  function removePart() {
+    if (!selected) return;
+    const item = scene.items.get(selected);
+    const remove = M.branchIds(project.layout.parts, selected);
+    const text = remove.size === 1 ? "Remove " + item.label + " · " + item.entity.name + "?" :
+      "Remove " + item.label + " and its " + plural(remove.size - 1, "downstream component") + "?";
+    const perform = () => {
+      mutate(next => {
+        next.layout.parts = next.layout.parts.filter(part => !remove.has(part.id));
+        next.layout.attachments = next.layout.attachments.filter(attachment => !remove.has(attachment.partId));
+      }, () => {
+        activeTarget = item.part.mount ? M.mountKey(item.part.mount) : M.ORIGIN.key;
+        selected = item.part.mount?.partId || null;
+        draft = null;
+        const anchor = scene.anchors.get(item.part.mount?.anchorId);
+        anchorDraft = anchor ? M.clone(anchor.definition) : null;
+        anchorExpanded = item.part.mount?.portId || null;
+      });
+      toast("Removed " + plural(remove.size, "component") + ".");
+    };
+    if (remove.size > 1) showSmall("Remove branch", "<p>" + html(text) + " Undo restores the branch.</p>", "Remove branch", perform, true);
+    else perform();
+  }
+
+  function resetLayout(next, nextScene = M.resolve(next)) {
+    replace(next, () => {
+      selected = next.layout.parts[0]?.id || null;
+      activeTarget = null;
+      draft = null;
+      anchorDraft = null;
+      transformDraft = null;
+      inspector = "selection";
+      viewport.needsFit = true;
+    }, nextScene);
+  }
+
+  function newProject() {
+    showSmall("New layout", field("Project name", textInput("project-title", "Untitled layout", 90, "required autofocus")) +
+      (scene.items.size || scene.anchors.size ? '<p class="note">Keeps your catalog. Export your current project to retain a separate copy, or use Undo to return to it.</p>' : ""),
+      "Create layout", form => resetLayout(M.blankProject(form.elements.namedItem("project-title").value.trim(), project.schema)));
+  }
+
+  function renameProject() {
+    showSmall("Rename layout", field("Project name", textInput("project-title", project.name, 90, "required autofocus")),
+      "Save name", form => {
+        const name = form.elements.namedItem("project-title").value.trim();
+        mutate(next => { next.name = name; });
+      });
+  }
+
+  function openExample() {
+    const replaceWithExample = () => resetLayout(M.exampleProject());
+    if (scene.items.size || scene.anchors.size) showSmall("Open example layout", '<p>The example includes its own catalog. Use Undo to return to your current project.</p>',
+      "Open example", replaceWithExample);
+    else replaceWithExample();
+  }
+
+  async function importFile(event, type) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      if (file.size > 20 * 1024 * 1024) throw new Error("Choose a file under 20 MB.");
+      const contents = JSON.parse(await file.text());
+      if (type === "project") {
+        const value = M.readProject(contents);
+        const { shortcuts, ...layoutProject } = value;
+        let restoredShortcuts = null;
+        if (Object.hasOwn(value, "shortcuts")) {
+          if (!shortcuts || typeof shortcuts !== "object" || Array.isArray(shortcuts)) throw new Error("Project shortcuts must be an object.");
+          restoredShortcuts = Keys.settings(shortcuts);
+        }
+        const checked = M.resolve(layoutProject);
+        const apply = () => {
+          resetLayout(layoutProject, checked);
+          let message = "Opened " + layoutProject.name + ".";
+          if (restoredShortcuts) {
+            bindings = restoredShortcuts;
+            message += persistShortcuts() ? " Restored keyboard shortcuts." : " Restored keyboard shortcuts for this tab.";
+          }
+          toast(message);
+        };
+        const shortcutNotice = restoredShortcuts ? '<p class="note">This file also restores its saved keyboard shortcuts.</p>' : "";
+        if (scene.items.size || scene.anchors.size) showSmall("Open imported project", '<p>Open ' + html(layoutProject.name) +
+          '? Export the current project to retain a separate copy, or use Undo to return to its layout.</p>' + shortcutNotice, "Open project", apply);
+        else apply();
+      } else {
+        const value = M.readSchema(contents);
+        const apply = () => {
+          mutate(next => { next.schema = value; });
+          catalog.id = project.schema[catalog.type][0]?.id || null;
+          catalog.fresh = null;
+          catalog.edited = null;
+          renderCatalog();
+          toast("Imported catalog schema.");
+        };
+        M.resolve({ ...project, schema: value });
+        showSmall("Apply imported schema", '<p>This replaces the pipe, fitting, and attachment definitions in this project. Use Undo to restore the current catalog.</p>',
+          "Apply schema", apply);
+      }
+    } catch (error) {
+      toast("Import failed. " + errorText(error), "error");
+    }
+  }
+
+  function clearCatalogDraft(id, resetList = false) {
+    catalog.id = id;
+    catalog.fresh = null;
+    catalog.edited = null;
+    catalog.error = "";
+    renderCatalog(resetList);
+  }
+
+  function cancelPlacement() {
+    const restoreTransformFocus = !!transformDraft;
+    draft = null;
+    anchorDraft = null;
+    transformDraft = null;
+    render();
+    if (restoreTransformFocus) $('[data-action="transform"]').focus({ preventScroll: true });
+  }
+
+  document.addEventListener("click", event => {
+    const menu = $("#project-menu");
+    if (!event.target.closest("#project-menu")) menu.open = false;
+    const button = event.target.closest("button[data-action]");
+    if (!button || button.disabled) return;
+    const data = button.dataset;
+    if (menu.contains(button)) menu.open = false;
+    switch (data.action) {
+      case "start": startPlacement(data.kind, data.id); break;
+      case "palette":
+        palette = data.tab;
+        $("#palette-filter").value = "";
+        renderPalette();
+        break;
+      case "select-part": selectPart(data.id); break;
+      case "select-anchor": selectAnchor(data.id); break;
+      case "target": chooseTarget(data.target); break;
+      case "transform": startTransform(); break;
+      case "transform-turn":
+        transformDraft.rotation = M.rotateStep(transformDraft.rotation, Number(data.axis), Number(data.sign));
+        refreshPreview();
+        break;
+      case "reset-transform":
+        transformDraft.rotation = M.IDENTITY_ROTATION;
+        setFreePlacementPosition(transformDraft, [0, 0, 0]);
+        break;
+      case "apply-transform": applyTransform(); break;
+      case "place": place(); break;
+      case "cancel-placement": cancelPlacement(); break;
+      case "new-anchor": startAnchor(); break;
+      case "anchor-axis": chooseAnchorAxis(button); break;
+      case "save-anchor": saveAnchor(); break;
+      case "add-anchor-port": editAnchorPorts(); break;
+      case "remove-anchor-port": editAnchorPorts(data.id); break;
+      case "remove-anchor": removeAnchor(); break;
+      case "direction": setDirection(data.direction); break;
+      case "roll": turnFitting(data.context, Number(data.delta)); break;
+      case "toggle-layout":
+        draft = null;
+        anchorDraft = null;
+        transformDraft = null;
+        inspector = inspector === "layout" ? "selection" : "layout";
+        render();
+        break;
+      case "view": viewport.setView(data.view); break;
+      case "fit": viewport.fit(); break;
+      case "pan":
+        viewport.setMode(viewport.mode === "pan" ? "select" : "pan");
+        button.setAttribute("aria-pressed", viewport.mode === "pan");
+        break;
+      case "grid":
+        viewport.grid = !viewport.grid;
+        button.setAttribute("aria-pressed", viewport.grid);
+        viewport.queue();
+        break;
+      case "ports":
+        viewport.markers = !viewport.markers;
+        button.setAttribute("aria-pressed", viewport.markers);
+        viewport.queue();
+        break;
+      case "theme":
+        setTheme(document.documentElement.dataset.theme === "light" ? "dark" : "light", true);
+        break;
+      case "catalog": openCatalog(); break;
+      case "catalog-list": setCatalogListOpen(button.getAttribute("aria-expanded") !== "true"); break;
+      case "edit-definition": {
+        const item = scene.items.get(selected);
+        if (item) openCatalog(item.part.kind === "pipe" ? "pipes" : "fittings", item.entity.id);
+        break;
+      }
+      case "catalog-tab":
+        catalog.type = data.tab;
+        clearCatalogDraft(project.schema[data.tab][0]?.id || null, true);
+        break;
+      case "catalog-select":
+        setCatalogListOpen(false);
+        clearCatalogDraft(data.id);
+        if ($('[data-action="catalog-list"]').offsetWidth) $('[data-action="catalog-list"]').focus({ preventScroll: true });
+        break;
+      case "catalog-cancel": clearCatalogDraft(catalog.id); break;
+      case "catalog-new": newCatalogEntry("new"); break;
+      case "catalog-duplicate": newCatalogEntry("duplicate"); break;
+      case "catalog-variant": newCatalogEntry("variant"); break;
+      case "catalog-delete": deleteCatalog(); break;
+      case "add-port": modifyPorts("add"); break;
+      case "delete-port": modifyPorts("delete", data.port); break;
+      case "template-ports": modifyPorts("template"); break;
+      case "finalize": renderFinal(); finalDialog.showModal(); break;
+      case "export-pdf": savePdf(); break;
+      case "close-dialog": button.closest("dialog")?.close(); break;
+      case "remove-part": removePart(); break;
+      case "undo": travel(undoHistory, redoHistory); break;
+      case "redo": travel(redoHistory, undoHistory); break;
+      case "new-project": newProject(); break;
+      case "rename-project": renameProject(); break;
+      case "open-example": openExample(); break;
+      case "shortcuts": openShortcuts(); break;
+      case "shortcut-bind": beginShortcutAssignment(data.id); break;
+      case "shortcut-reset":
+        bindings = Keys.settings();
+        saveShortcuts("Default shortcuts restored.");
+        break;
+      case "export-project": saveFile({ ...project, shortcuts: bindings }, basename(project.name) + ".projects"); break;
+      case "export-schema": saveFile(project.schema, basename(project.name) + ".schema"); break;
+      case "import-project": $("#project-file").click(); break;
+      case "import-schema": $("#schema-file").click(); break;
+    }
+  });
+
+  document.addEventListener("submit", event => {
+    if (event.target.id === "catalog-form") {
+      event.preventDefault();
+      saveCatalog();
+    } else if (event.target.id === "small-form") {
+      event.preventDefault();
+      if (!smallSubmit) return;
+      try {
+        smallSubmit(event.target);
+        smallDialog.close();
+      } catch (error) {
+        const warning = $("#small-error");
+        warning.hidden = false;
+        warning.textContent = errorText(error);
+      }
+    }
+  });
+
+  document.addEventListener("change", event => {
+    const control = event.target;
+    if (control.id === "draft-target") chooseTarget(control.value);
+    else if (control.id === "draft-direction") setDirection(control.value);
+    else if (control.id === "transform-scope" && transformDraft) {
+      transformDraft.scope = control.value;
+      refreshPreview();
+    }
+    else if (control.id === "draft-inlet" && draft) {
+      draft.inlet = control.value;
+      render();
+    } else if (control.matches("select[data-roll-context]")) setFittingRoll(control.dataset.rollContext, Number(control.value));
+    else if (control.id === "draft-length-mode" && draft) {
+      if (draftResult) draft.value = String(control.value === "cut" ? draftResult.item.cut : draftResult.item.span);
+      draft.lengthMode = control.value;
+      render();
+    } else if (control.matches("[data-edit-length]")) updateLengths(control);
+    else if (control.matches("[data-attach-port]")) {
+      try { setAttachment(control.dataset.attachPort, control.value); }
+      catch (error) { renderFinal(); toast(errorText(error), "error"); }
+    } else if (control.matches("[data-depth-unit]")) changeDepthUnit(control);
+    else if (control.matches("[data-reload-port]")) {
+      const portId = control.closest("[data-port]").dataset.port;
+      let entry;
+      try { entry = readCatalogForm(); }
+      catch (error) {
+        const previous = catalogEntry().ports.find(candidate => candidate.id === portId);
+        control.value = control.name.endsWith("-connection") ? previous.connection : previous.pipeId;
+        showCatalogError(error);
+        return;
+      }
+      const port = entry.ports.find(candidate => candidate.id === portId);
+      if (port.connection !== "socket") port.depth = { unit: "percent", value: 0 };
+      if (port.suggestedAttachmentId && !attachmentsFor({
+        diameter: scene.maps.pipes.get(port.pipeId)?.diameter, connection: port.connection,
+      }).some(entity => entity.id === port.suggestedAttachmentId)) delete port.suggestedAttachmentId;
+      const opened = [...document.querySelectorAll(".catalog-port[open]")].map(input => input.dataset.port);
+      const name = control.name;
+      if (catalog.fresh) catalog.fresh = entry;
+      else catalog.edited = entry;
+      renderCatalogForm(entry, opened);
+      $("#catalog-form").elements.namedItem(name)?.focus({ preventScroll: true });
+    }
+  });
+
+  $("#project-file").addEventListener("change", event => { importFile(event, "project"); });
+  $("#schema-file").addEventListener("change", event => { importFile(event, "schema"); });
+  $("#palette-filter").addEventListener("input", renderPalette);
+  $("#catalog-editor").addEventListener("input", event => {
+    if (event.target.matches("[data-depth-value]")) refreshDepthPreview(event.target.closest("[data-port]"));
+  });
+  $("#inspector-body").addEventListener("input", event => {
+    if (event.target.id === "draft-value" && draft) {
+      draft.value = event.target.value;
+      refreshPreview();
+    }
+    if (event.target.matches("input[data-placement-axis], input[data-anchor-field]")) {
+      const control = event.target;
+      if (transformDraft) {
+        transformDraft.position[Number(control.dataset.placementAxis)] = control.value === "" ? NaN : Number(control.value);
+        refreshPreview();
+      } else updateAnchorInput(control);
+    }
+  });
+  $("#inspector-body").addEventListener("toggle", event => {
+    const panel = event.target;
+    if (!panel.isConnected || !panel.matches(".anchor-port")) return;
+    if (panel.open) anchorExpanded = panel.dataset.anchorPort;
+    else if (anchorExpanded === panel.dataset.anchorPort) anchorExpanded = null;
+  }, true);
+
+  function shortcutMode() {
+    if (anchorDraft || transformDraft) return "free";
+    if (draft) return draft.kind + (draft.target === M.ORIGIN.key ? "-origin" : "-connected");
+    return scene.items.get(selected)?.part.kind === "fitting" ? "fitting-selected" : "workspace";
+  }
+
+  function runShortcut(entry) {
+    switch (entry.command) {
+      case "move": nudgePlacement(transformDraft || anchorDraft, entry.axis, entry.delta); break;
+      case "toggle-step": togglePlacementStep(); break;
+      case "direction": setDirection(entry.value); break;
+      case "roll": turnFitting(draft ? "draft" : "selected", entry.value); break;
+      case "place":
+        if (transformDraft) applyTransform();
+        else if (anchorDraft) saveAnchor();
+        else place();
+        break;
+      case "cancel": cancelPlacement(); break;
+      case "undo": travel(undoHistory, redoHistory); break;
+      case "redo": travel(redoHistory, undoHistory); break;
+      case "fit": viewport.fit(); break;
+      case "remove": removePart(); break;
+      case "shortcuts": openShortcuts(); break;
+    }
+  }
+
+  function handleShortcut(event) {
+    if (event.defaultPrevented || event.isComposing) return;
+    if (shortcutsDialog.open) {
+      captureShortcut(event);
+      return;
+    }
+    if (document.querySelector("dialog[open]")) return;
+    const target = event.target instanceof Element ? event.target : null;
+    const typing = target?.closest("input, textarea, select, [contenteditable]");
+    if (typing && event.key === "Enter" && target.matches("[data-edit-length], #draft-value")) {
+      event.preventDefault();
+      if (target.id === "draft-value") place();
+      else target.blur();
+      return;
+    }
+    const entry = Keys.match(bindings, shortcutMode(), event);
+    if (!entry || (typing && !(event.key === "Escape" && entry.command === "cancel"))) return;
+    const nativeActivation = (event.key === "Enter" || event.key === " ") && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
+    if (nativeActivation && target?.closest("button, summary, a[href]")) return;
+    event.preventDefault();
+    runShortcut(entry);
+  }
+
+  const heldKeys = new Set();
+  let tappedShift = false;
+  const physicalKey = event => event.code || event.key.toLowerCase();
+  document.addEventListener("keydown", event => {
+    if (event.key === "Shift") {
+      if (!event.repeat) tappedShift = !heldKeys.size && !event.defaultPrevented && Keys.fromEvent(event) === "Shift";
+      heldKeys.add(physicalKey(event));
+      return;
+    }
+    heldKeys.add(physicalKey(event));
+    tappedShift = false;
+    handleShortcut(event);
+  });
+  document.addEventListener("keyup", event => {
+    heldKeys.delete(physicalKey(event));
+    if (event.key !== "Shift") return;
+    // A Shift chord or gesture should never toggle the movement step on release.
+    const alone = tappedShift && !heldKeys.size;
+    tappedShift = false;
+    if (alone) handleShortcut(event);
+  });
+  document.addEventListener("pointerdown", () => { tappedShift = false; }, true);
+  window.addEventListener("blur", () => {
+    tappedShift = false;
+    heldKeys.clear();
+  });
+
+  smallDialog.addEventListener("close", () => { smallSubmit = null; });
+  shortcutsDialog.addEventListener("close", () => { assigningKey = null; });
+  updateShortcutHints();
+  if (!loadFailed) persist();
+  else storageWorks = false;
+  render();
+  if (loadFailed) toast("The saved project could not be loaded. Open a project file or start a new layout.", "error");
+})();

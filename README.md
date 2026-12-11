@@ -1,0 +1,102 @@
+# Pipework Studio
+
+[Open the planner](https://shvmm.github.io/pipe-studio/) · [Shvmm’s website](https://shvmm.github.io/)
+
+Pipework Studio is a browser-based 3D editor for planning connected pipe runs.
+Open `index.html` from this folder in a browser, or run `node preview.cjs` and open
+`http://127.0.0.1:4173`. The app runs locally with no dependencies.
+
+## Lay out a run
+
+1. Explore the utility room example or choose **New layout** in the project menu.
+2. Choose a pipe or fitting and connect it to the origin or a green open port.
+3. Choose a direction at the origin. Connected components follow the port
+   direction, including compound angles. Use **Q** and **E** to cycle
+   distinct fitting orientations in 45° steps.
+4. Enter either the exposed or cut length in whole millimeters, then choose **Place**. Place
+   couplers manually to continue a straight run beyond one stock length.
+5. Select placed parts to edit their lengths. The most recently edited length
+   drives socket-depth recalculation. Connected downstream parts move with
+   their ports.
+
+Drag to orbit, right-drag or Shift-drag to pan, and scroll or pinch to zoom.
+Use the camera presets for isometric, top, front, and side views.
+When the grid is enabled, its minor spacing changes by powers of ten as you
+zoom, starting at 1 mm. Major lines appear every ten minor intervals. The
+status bar shows the current minor spacing. Every grid plane passes through
+the world origin (0, 0, 0).
+The origin axes extend one major interval. X is red, Y is green, and Z is blue.
+Use the sun or moon button in the header to switch themes. The browser
+remembers your choice.
+
+Fitting placement shows each distinct inlet and roll choice once. The
+comparison uses the rendered geometry and the port definitions. For an
+installed fitting, moving an existing connection counts as a distinct
+orientation.
+
+## Move and rotate placed parts
+
+Select a pipe or fitting and choose **Transform** in the inspector. Enter
+whole-millimeter X, Y, and Z offsets and rotate in 45° steps around the marked
+pipe start or fitting inlet. Review the preview, then choose **Apply transform**.
+The connected run moves by default. **Selected branch** releases its upstream
+connection and moves the selected component and everything downstream. A run
+that starts at an anchor releases its anchor port when transformed. Transforms
+support undo and are saved in project files.
+
+## Start an independent run
+
+Choose **Anchor** in the 3D toolbar. Set its position by clicking the view or
+entering X, Y, and Z in millimeters. The default anchor has two start ports.
+For each port, use the signed axis buttons to choose **Run direction** and
+**Offset toward**. Each selector supports one axis or two for a 45° diagonal.
+Selecting a third replaces the oldest choice. Enter the separation from the
+anchor in millimeters. For a parallel pair, give both ports the same run
+direction and offset the second perpendicular to it.
+
+Place the anchor, then select a purple start port and choose a pipe or
+fitting from the palette. Use the layout list to find and edit saved anchors.
+Project files include the anchors and their port settings.
+
+## Keyboard shortcuts
+
+Open **Keyboard shortcuts** below the parts palette. Select a key to change
+it. The browser saves your assignments. While positioning an anchor or
+transforming a part, A, Q, and W increase X, Y, and Z. D, E, and S decrease
+them. Tap Shift on its own to switch between 1 mm and 10 mm steps. The
+inspector shows the active step. Keep focus
+outside the input fields to use the movement keys. Fitting roll has its own
+assignments and also starts with Q and E.
+
+## Catalog and files
+
+- Use **Catalog** to add, duplicate, edit, or delete definitions. Duplicate a
+  pipe for a different stock length at the same diameter. Use **Create size
+  variant** to independently size ports on a fundamental fitting. Expand a
+  port to edit its settings. The catalog keeps its save controls visible as
+  you scroll through entries and fields.
+- The defaults are 20, 25, 32, 40, 50, and 63 mm diameters with 3 m stock.
+  Starter fitting geometry and insertion depths are adjustable visual
+  defaults. Port offsets are entered in whole millimeters. Proportional
+  offsets and percentage-based socket depths round to the nearest millimeter
+  at the referenced pipe diameter. Fitting bodies use whole-millimeter
+  diameters and construction lengths.
+- A `.schema` file contains the pipe, fitting, and attachment catalog.
+  A `.projects` file includes the catalog, layout, and current keyboard
+  shortcut assignments. Both are JSON. Opening a project restores the
+  shortcuts saved in that file. Backups made before shortcut export keep
+  your current assignments.
+  Opening files from the earlier version upgrades their dimensions to whole
+  millimeters.
+- The browser autosaves the open project. Use **Export project** to keep a
+  separate copy. The editor validates imports and catalog edits against live
+  connections, stock limits, and referenced definitions.
+
+## Finalize
+
+Choose **Finalize** to install compatible attachments, review open ports and
+the cut list, and export a PDF. The drawing includes isometric, top, front, and
+side views. A PDF reader with a Layers panel can toggle pipes, fittings,
+attachments, and dimensions. The component schedule includes fitting and
+attachment counts. Stock totals allocate one stock length for each planned
+pipe cut. You can continue editing the layout after export.

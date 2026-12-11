@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <base href="../../">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#121b27">
+  <meta name="description" content="Plan pipe runs in 3D, manage your fittings, and export a layered drawing and cut list.">
+  <title>Pipework Studio</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23295148'/%3E%3Cpath d='M7 21h7v-9h10M8 18v6m13-15v6' fill='none' stroke='%237aebc6' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./styles.css">
+  <script defer src="./model.js"></script>
+  <script defer src="./viewport.js"></script>
+  <script defer src="./pdf.js"></script>
+  <script defer src="./shortcuts.js"></script>
+  <script defer src="./app.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <a class="brand" href="./" aria-label="Pipework Studio workspace">
+      <span class="brand-mark" data-icon="brand" aria-hidden="true"></span>
+      <span>Pipework <strong>Studio</strong></span>
+    </a>
+    <div class="header-divider"></div>
+    <details class="project-menu" id="project-menu">
+      <summary class="project-button" title="Project actions">
+        <span class="project-mark" data-icon="file" aria-hidden="true"></span>
+        <span class="project-copy"><span class="overline">PROJECT</span><span id="project-name"></span></span>
+        <span class="project-chevron" data-icon="chevron" aria-hidden="true"></span>
+      </summary>
+      <div class="menu-panel">
+        <button data-action="new-project"><span data-icon="plus"></span>New layout</button>
+        <button data-action="rename-project"><span data-icon="edit"></span>Rename layout</button>
+        <button data-action="open-example"><span data-icon="cube"></span>Open example</button>
+        <hr>
+        <button data-action="import-project"><span data-icon="upload"></span>Import project</button>
+        <button data-action="export-project"><span data-icon="download"></span>Export project</button>
+      </div>
+    </details>
+    <div class="header-actions">
+      <div class="history-controls">
+        <button class="icon-button" id="undo" data-action="undo" aria-label="Undo" title="Undo (Ctrl+Z)"><span data-icon="undo"></span></button>
+        <button class="icon-button" id="redo" data-action="redo" aria-label="Redo" title="Redo (Ctrl+Shift+Z)"><span data-icon="redo"></span></button>
+      </div>
+      <button class="icon-button theme-button" data-action="theme" aria-label="Light mode" aria-pressed="false" title="Switch to light mode"><span data-icon="sun"></span></button>
+      <button class="button header-button" data-action="catalog"><span data-icon="library"></span><span>Catalog</span></button>
+      <button class="button primary header-button" data-action="finalize"><span data-icon="layers"></span><span>Finalize</span></button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <aside class="parts panel" aria-label="Parts palette">
+      <div class="panel-heading">
+        <div><h2>Parts</h2><p>Choose a component to place</p></div>
+        <button class="icon-button panel-icon" data-action="catalog" aria-label="Manage parts catalog" title="Manage parts catalog"><span data-icon="settings"></span></button>
+      </div>
+      <div class="parts-tools">
+        <div class="segments two" id="palette-tabs" aria-label="Parts type">
+          <button data-action="palette" data-tab="pipes"><span data-icon="pipe"></span>Pipes</button>
+          <button data-action="palette" data-tab="fittings"><span data-icon="tee"></span>Fittings</button>
+        </div>
+        <label class="search"><span data-icon="search"></span><input id="palette-filter" type="search" placeholder="Find a part…" aria-label="Find a part"></label>
+      </div>
+      <div class="parts-scroll" id="palette-list"></div>
+      <div class="panel-bottom">
+        <button class="text-button" data-action="shortcuts"><span data-icon="keyboard"></span>Keyboard shortcuts<span class="keycap" id="shortcuts-key" aria-hidden="true">?</span></button>
+      </div>
+    </aside>
+
+    <section id="viewport" class="viewport" aria-label="3D layout">
+      <canvas id="scene" tabindex="0" aria-label="Interactive 3D plumbing layout. Use the Inspector and Layout list to select components without the canvas.">3D layout</canvas>
+      <div class="viewport-head">
+        <div>
+          <h1>Layout</h1>
+          <div id="view-name" class="view-name">Isometric</div>
+        </div>
+        <div class="viewport-actions" aria-label="Viewport controls">
+          <button class="button small anchor-tool" data-action="new-anchor" title="Add run anchor" aria-label="Add anchor" aria-pressed="false"><span data-icon="anchor"></span><span class="anchor-tool-label">Anchor</span></button>
+          <span class="control-divider"></span>
+          <button class="icon-button" data-action="pan" title="Pan mode" aria-label="Pan mode" aria-pressed="false"><span data-icon="hand"></span></button>
+          <button class="icon-button" data-action="fit" title="Fit layout (F)" aria-label="Fit layout"><span data-icon="fit"></span></button>
+          <span class="control-divider"></span>
+          <button class="icon-button" data-action="grid" title="Toggle grid" aria-label="Toggle grid" aria-pressed="true"><span data-icon="grid"></span></button>
+          <button class="icon-button" data-action="ports" title="Toggle open port markers" aria-label="Toggle open port markers" aria-pressed="true"><span data-icon="port"></span></button>
+        </div>
+      </div>
+      <div class="blank-hint" id="blank-hint" hidden>
+        <strong>Start at the origin</strong>
+        <span>Pick a pipe or fitting from the parts palette.</span>
+      </div>
+      <div class="viewport-foot">
+        <div class="view-controls segments" aria-label="Camera views">
+          <button data-action="view" data-view="iso" title="Isometric view"><span data-icon="cube"></span>Iso</button>
+          <button data-action="view" data-view="top">Top</button>
+          <button data-action="view" data-view="front">Front</button>
+          <button data-action="view" data-view="side">Side</button>
+        </div>
+        <div class="mouse-hint"><span data-icon="orbit"></span>Drag to orbit <span>·</span> Scroll to zoom</div>
+      </div>
+    </section>
+
+    <aside class="inspector panel" aria-label="Inspector">
+      <div class="panel-heading">
+        <div><h2>Inspector</h2><p id="inspector-subtitle">Dimensions and connections</p></div>
+        <button class="icon-button panel-icon" data-action="toggle-layout" title="Show placed parts" aria-label="Show placed parts" aria-pressed="false"><span data-icon="list"></span></button>
+      </div>
+      <div class="inspector-scroll" id="inspector-body"></div>
+    </aside>
+  </main>
+  <footer class="statusbar">
+    <span class="save-indicator" id="save-status"><span></span><span>Saved locally</span></span>
+    <span class="status-divider"></span>
+    <span id="scene-count"></span>
+    <span id="port-count"></span>
+    <span class="status-spacer"></span>
+    <span class="grid-status" id="grid-status"><span data-icon="grid"></span><span id="grid-readout" role="status">Grid</span></span>
+    <span class="unit-status"><span data-icon="ruler"></span>Millimeters</span>
+  </footer>
+
+  <dialog id="catalog-dialog" class="dialog catalog-dialog" aria-labelledby="catalog-title">
+    <header class="dialog-head">
+      <div><h2 id="catalog-title">Parts catalog</h2><p>Definitions update every part that uses them.</p></div>
+      <button class="icon-button" data-action="close-dialog" aria-label="Close catalog"><span data-icon="close"></span></button>
+    </header>
+    <div class="catalog-toolbar">
+      <div class="segments" id="catalog-tabs" aria-label="Catalog type">
+        <button data-action="catalog-tab" data-tab="pipes"><span data-icon="pipe"></span>Pipes</button>
+        <button data-action="catalog-tab" data-tab="fittings"><span data-icon="tee"></span>Fittings</button>
+        <button data-action="catalog-tab" data-tab="attachments"><span data-icon="tap"></span>Attachments</button>
+      </div>
+      <div class="catalog-file-actions">
+        <button class="button small" data-action="import-schema" title="Import catalog schema"><span data-icon="upload"></span>Import schema</button>
+        <button class="button small" data-action="export-schema" title="Export catalog schema"><span data-icon="download"></span>Export schema</button>
+      </div>
+    </div>
+    <div class="catalog-layout">
+      <section class="catalog-index" aria-label="Catalog entries">
+        <button class="catalog-list-toggle" data-action="catalog-list" aria-expanded="false" aria-controls="catalog-index-content">
+          <span data-icon="list"></span><span id="catalog-list-label">Choose entry</span><span data-icon="chevron"></span>
+        </button>
+        <div class="catalog-index-content" id="catalog-index-content">
+          <div class="catalog-index-actions">
+            <button class="button small full" data-action="catalog-new" id="catalog-new"></button>
+          </div>
+          <div id="catalog-list" tabindex="0" role="region" aria-label="Catalog entry list"></div>
+        </div>
+      </section>
+      <section class="catalog-editor" id="catalog-editor" aria-label="Catalog entry editor"></section>
+    </div>
+  </dialog>
+
+  <dialog id="final-dialog" class="dialog final-dialog" aria-labelledby="final-title">
+    <header class="dialog-head">
+      <div><h2 id="final-title">Finalize layout</h2><p id="final-project-name"></p></div>
+      <button class="icon-button" data-action="close-dialog" aria-label="Close finalization"><span data-icon="close"></span></button>
+    </header>
+    <div class="final-body" id="final-body"></div>
+    <div class="dialog-foot">
+      <button class="button" data-action="close-dialog">Back to layout</button>
+      <button class="button primary" data-action="export-pdf" id="export-pdf"><span data-icon="download"></span>Export layered PDF</button>
+    </div>
+  </dialog>
+
+  <dialog id="shortcuts-dialog" class="dialog shortcuts-dialog" aria-labelledby="shortcuts-title">
+    <header class="dialog-head">
+      <div><h2 id="shortcuts-title">Keyboard shortcuts</h2><p>Choose a key to change its assignment.</p></div>
+      <button class="icon-button" data-action="close-dialog" aria-label="Close keyboard shortcuts"><span data-icon="close"></span></button>
+    </header>
+    <div class="shortcuts-body" id="shortcuts-body"></div>
+    <p class="shortcut-feedback" id="shortcut-feedback" role="status" hidden></p>
+    <footer class="dialog-foot">
+      <button class="button" data-action="shortcut-reset"><span data-icon="undo"></span>Reset defaults</button>
+      <button class="button primary" data-action="close-dialog">Done</button>
+    </footer>
+  </dialog>
+
+  <dialog id="small-dialog" class="dialog small-dialog" aria-labelledby="small-title"></dialog>
+  <input type="file" id="project-file" accept=".projects,.json,application/json" hidden>
+  <input type="file" id="schema-file" accept=".schema,.json,application/json" hidden>
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>

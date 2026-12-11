@@ -1,0 +1,679 @@
+(() => {
+  "use strict";
+
+  const M = Pipework;
+  const { add, sub, mul, dot, cross, length, unit, lerp } = M.math;
+  const RAD = Math.PI / 180;
+  const VIEWS = {
+    iso: [-58 * RAD, 32 * RAD],
+    top: [-90 * RAD, Math.PI / 2],
+    front: [-90 * RAD, 0],
+    side: [0, 0],
+  };
+  const LIGHT = unit([-0.38, -0.58, 0.77]);
+  const GRID_MAJOR_INTERVAL = 10;
+  const MIN_GRID_PIXELS = 8;
+  const THEMES = {
+    dark: {
+      solids: {
+        pipe: [105, 172, 172], fitting: [71, 109, 153], collar: [89, 133, 171], specialized: [150, 124, 193],
+        thread: [160, 149, 117], attachment: [217, 166, 99], selection: [79, 227, 191], preview: [66, 217, 169],
+      },
+      gridMajor: "#9bb4c963", gridMinor: "#7998b133", neutral: "#adbfcd",
+      axis: ["#ff5959", "#4bea7f", "#5b9eff"],
+      overlay: "#182533e5", overlayBorder: "#426075",
+      anchor: "#cdb5ff",
+      markerFill: "#102825", marker: "#7ae0c4", highlight: "#a2ffdf",
+      accentHalo: "#58eac53c", label: "#d1faee", labelLine: "#5abca6", labelBorder: "#487f78",
+    },
+    light: {
+      solids: {
+        pipe: [63, 149, 147], fitting: [63, 106, 167], collar: [81, 126, 181], specialized: [129, 94, 182],
+        thread: [142, 128, 94], attachment: [174, 112, 45], selection: [27, 150, 108], preview: [29, 164, 120],
+      },
+      gridMajor: "#557d9f69", gridMinor: "#64849d36", neutral: "#536c7c",
+      axis: ["#c8223f", "#107e42", "#1b5dcc"],
+      overlay: "#f9fcfee8", overlayBorder: "#a8bed0",
+      anchor: "#6d459c",
+      markerFill: "#f2fff9", marker: "#117662", highlight: "#075d48",
+      accentHalo: "#3caa833b", label: "#075843", labelLine: "#297b66", labelBorder: "#83b5a8",
+    },
+  };
+
+  function axes(azimuth, elevation) {
+    const right = [-Math.sin(azimuth), Math.cos(azimuth), 0];
+    const view = [Math.cos(azimuth) * Math.cos(elevation), Math.sin(azimuth) * Math.cos(elevation), Math.sin(elevation)];
+    return { right, up: cross(view, right), view };
+  }
+
+  function projection(azimuth, elevation, center, scale, x, y) {
+    const orientation = axes(azimuth, elevation);
+    return {
+      ...orientation,
+      point(world) {
+        const local = sub(world, center);
+        return [x + scale * dot(local, orientation.right), y - scale * dot(local, orientation.up), dot(local, orientation.view)];
+      },
+    };
+  }
+
+  function workPlaneAxis(view) {
+    if (Math.abs(view[2]) > 0.18) return 2;
+    return Math.abs(view[0]) > Math.abs(view[1]) ? 0 : 1;
+  }
+
+  function pointOnPlane(camera, x, y, reference, axis) {
+    const [originX, originY] = camera.point(reference);
+    const movement = add(mul(camera.right, (x - originX) / camera.scale), mul(camera.up, (originY - y) / camera.scale));
+    return add(reference, sub(movement, mul(camera.view, movement[axis] / camera.view[axis])));
+  }
+
+  function splineSamples(tube) {
+    const samples = [tube.points[0]];
+    for (let i = 1; i < tube.points.length; i++) {
+      const from = tube.points[i - 1];
+      const to = tube.points[i];
+      const distance = length(sub(to, from));
+      const count = Math.min(12, Math.ceil(distance / Math.max(100, tube.radius * 5)));
+      for (let j = 1; j <= count; j++) samples.push(lerp(from, to, j / count));
+    }
+    return samples;
+  }
+
+  function tubeFaces(tube, camera, output, variant) {
+    const sides = tube.radius * camera.scale > 2 ? 12 : 8;
+    if (!tube.points) {
+      const center = camera.point(tube.point);
+      output.push({ depth: center[2] - tube.radius * 0.3, center, radius: tube.radius * camera.scale, style: tube.style, variant });
+      return;
+    }
+    const samples = splineSamples(tube);
+    if (samples.length < 2) return;
+    const rings = [];
+    let side = null;
+    let startTangent;
+    let endTangent;
+    for (let i = 0; i < samples.length; i++) {
+      const tangent = unit(sub(samples[Math.min(i + 1, samples.length - 1)], samples[Math.max(i - 1, 0)]));
+      if (i === 0) startTangent = tangent;
+      endTangent = tangent;
+      const planar = side && sub(side, mul(tangent, dot(side, tangent)));
+      side = planar && length(planar) > 0.001 ? unit(planar) : unit(cross(Math.abs(tangent[2]) > 0.96 ? [0, 1, 0] : [0, 0, 1], tangent));
+      const up = cross(tangent, side);
+      const t = i / (samples.length - 1);
+      const radius = tube.radius * (1 - t) + (tube.endRadius ?? tube.radius) * t;
+      const points = [];
+      const normals = [];
+      for (let j = 0; j < sides; j++) {
+        const angle = j * 2 * Math.PI / sides;
+        const normal = add(mul(side, Math.cos(angle)), mul(up, Math.sin(angle)));
+        normals.push(normal);
+        points.push(camera.point(add(samples[i], mul(normal, radius))));
+      }
+      rings.push({ points, normals });
+    }
+    const face = (points, normal, style = tube.style, inner = null) => {
+      if (dot(normal, camera.view) < -0.015) return;
+      output.push({
+        points, inner, variant, style,
+        depth: points.reduce((sum, point) => sum + point[2], 0) / points.length,
+        light: dot(normal, LIGHT),
+      });
+    };
+    for (let i = 1; i < rings.length; i++) {
+      const previous = rings[i - 1];
+      const current = rings[i];
+      for (let j = 0; j < sides; j++) {
+        const next = (j + 1) % sides;
+        const normal = mul(add(add(previous.normals[j], previous.normals[next]), add(current.normals[j], current.normals[next])), 0.25);
+        face([previous.points[j], previous.points[next], current.points[next], current.points[j]], normal);
+      }
+    }
+    const cap = (index, normal) => {
+      const rim = rings[index].points;
+      if (!tube.hollow) {
+        face(rim, normal);
+        return;
+      }
+      const center = camera.point(samples[index]);
+      const interior = rim.map(point => lerp(center, point, 0.70));
+      face(interior, normal, "interior");
+      face(rim, normal, tube.style, interior);
+    };
+    cap(0, mul(startTangent, -1));
+    cap(rings.length - 1, endTangent);
+  }
+
+  function stroke(ctx, points, color, width) {
+    if (points.length < 2) return;
+    ctx.beginPath();
+    ctx.moveTo(points[0][0], points[0][1]);
+    for (const [x, y] of points.slice(1)) ctx.lineTo(x, y);
+    ctx.lineWidth = width;
+    ctx.strokeStyle = color;
+    ctx.stroke();
+  }
+
+  function circle(ctx, x, y, radius, fill, line, width = 1) {
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fillStyle = fill;
+    ctx.fill();
+    if (line) {
+      ctx.strokeStyle = line;
+      ctx.lineWidth = width;
+      ctx.stroke();
+    }
+  }
+
+  function box(ctx, x, y, w, h, fill, line) {
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, 5);
+    ctx.fillStyle = fill;
+    ctx.fill();
+    if (line) {
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = line;
+      ctx.stroke();
+    }
+  }
+
+  function gridSpacing(scale) {
+    return Math.max(1, 10 ** Math.ceil(Math.log10(MIN_GRID_PIXELS / scale)));
+  }
+
+  function screenDistance(x, y, a, b) {
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const denominator = dx * dx + dy * dy;
+    const t = denominator ? Math.min(1, Math.max(0, ((x - a[0]) * dx + (y - a[1]) * dy) / denominator)) : 0;
+    return { distance: Math.hypot(x - a[0] - t * dx, y - a[1] - t * dy), depth: a[2] + t * (b[2] - a[2]) };
+  }
+
+  class Viewport {
+    constructor(canvas, callbacks) {
+      this.canvas = canvas;
+      this.container = canvas.parentElement;
+      this.context = canvas.getContext("2d", { alpha: true });
+      this.callbacks = callbacks;
+      this.width = 1;
+      this.height = 1;
+      this.pixels = 1;
+      this.theme = THEMES.dark;
+      this.center = [0, 0, 0];
+      this.scale = 0.3;
+      this.shift = [0, 0];
+      this.grid = true;
+      this.markers = true;
+      this.mode = "select";
+      this.view = "iso";
+      [this.azimuth, this.elevation] = VIEWS.iso;
+      this.pointers = new Map();
+      this.needsFit = true;
+      this.bindInput();
+      new ResizeObserver(() => this.resize()).observe(this.container);
+    }
+
+    resize() {
+      const { width, height } = this.container.getBoundingClientRect();
+      this.width = Math.max(1, width);
+      this.height = Math.max(1, height);
+      this.pixels = Math.min(2, window.devicePixelRatio || 1);
+      this.canvas.width = Math.round(this.width * this.pixels);
+      this.canvas.height = Math.round(this.height * this.pixels);
+      if (this.needsFit) this.fit();
+      this.queue();
+    }
+
+    setScene(scene, { selected, target, preview, placing, anchorPreview, positioningAnchor, transformPivot } = {}) {
+      this.scene = scene;
+      this.selected = selected;
+      this.target = target;
+      this.preview = preview;
+      this.placing = placing;
+      this.anchorPreview = anchorPreview;
+      this.transformPivot = transformPivot;
+      this.canvas.dataset.positioningAnchor = String(!!positioningAnchor);
+      this.paths = [...scene.items.values()].map(item => ({ id: item.part.id, item, paths: M.tubesForItem(item) }));
+      this.attachments = [...scene.assigned.values()].map(item => ({ paths: M.tubesForAttachment(item) }));
+      this.modelBounds = M.bounds(scene);
+      if (this.needsFit || (!scene.items.size && preview)) this.fit();
+      this.queue();
+    }
+
+    setView(view) {
+      this.view = view;
+      [this.azimuth, this.elevation] = VIEWS[view];
+      this.fit();
+      this.callbacks.view?.(view);
+    }
+
+    setMode(mode) {
+      this.mode = mode;
+      this.canvas.dataset.mode = mode;
+    }
+
+    setTheme(theme) {
+      this.theme = theme === "light" ? THEMES.light : THEMES.dark;
+      this.queue();
+    }
+
+    fit() {
+      if (!this.scene || this.width <= 1 || this.height <= 1) return;
+      this.needsFit = false;
+      const { minimum: low, maximum: high } = this.preview?.bounds || this.modelBounds;
+      const minimum = low.slice();
+      const maximum = high.slice();
+      if (this.anchorPreview) {
+        for (const point of [this.anchorPreview.point, ...this.anchorPreview.ports.map(port => port.point)]) {
+          for (let i = 0; i < 3; i++) {
+            minimum[i] = Math.min(minimum[i], point[i]);
+            maximum[i] = Math.max(maximum[i], point[i]);
+          }
+        }
+      }
+      this.center = lerp(minimum, maximum, 0.5);
+      const camera = projection(this.azimuth, this.elevation, this.center, 1, 0, 0);
+      const minimumXY = [Infinity, Infinity], maximumXY = [-Infinity, -Infinity];
+      const tubes = [...(this.preview?.repositioned || this.paths), ...this.attachments].flatMap(entry => entry.paths);
+      if (this.preview) tubes.push(...this.preview.paths);
+      for (const anchor of this.anchors()) tubes.push({ points: [anchor.point, ...anchor.ports.map(port => port.point)], radius: 0 });
+      const reference = tubes.length ? tubes : [{ points: [minimum, maximum, [maximum[0], minimum[1], 0], [minimum[0], maximum[1], 0]], radius: 30 }];
+      for (const tube of reference) {
+        for (const world of tube.points || [tube.point]) {
+          const point = camera.point(world);
+          const radius = Math.max(tube.radius, tube.endRadius || 0);
+          for (let i = 0; i < 2; i++) {
+            minimumXY[i] = Math.min(minimumXY[i], point[i] - radius);
+            maximumXY[i] = Math.max(maximumXY[i], point[i] + radius);
+          }
+        }
+      }
+      const paddedWidth = this.width * 0.74;
+      const paddedHeight = this.height * 0.62;
+      this.scale = Math.min(2.3, paddedWidth / Math.max(400, maximumXY[0] - minimumXY[0]), paddedHeight / Math.max(330, maximumXY[1] - minimumXY[1]));
+      this.shift = minimumXY.map((low, i) => -(low + maximumXY[i]) / 2 * this.scale);
+      this.queue();
+    }
+
+    camera() {
+      return {
+        ...projection(this.azimuth, this.elevation, this.center, this.scale,
+          this.width / 2 + this.shift[0], this.height * 0.48 + this.shift[1]),
+        scale: this.scale,
+      };
+    }
+
+    pointOnWorkPlane(x, y, reference) {
+      const camera = this.camera();
+      return pointOnPlane(camera, x, y, reference, workPlaneAxis(camera.view)).map(M.roundMm);
+    }
+
+    anchors() {
+      const anchors = [...this.scene.anchors.values()];
+      if (!this.anchorPreview) return anchors;
+      return [...anchors.filter(anchor => anchor.definition.id !== this.anchorPreview.definition.id), this.anchorPreview];
+    }
+
+    queue() {
+      if (this.frame) return;
+      this.frame = requestAnimationFrame(() => {
+        this.frame = null;
+        this.draw();
+      });
+    }
+
+    draw() {
+      if (!this.context || !this.scene) return;
+      const ctx = this.context;
+      ctx.setTransform(this.pixels, 0, 0, this.pixels, 0, 0);
+      ctx.clearRect(0, 0, this.width, this.height);
+      ctx.lineJoin = "round";
+      ctx.lineCap = "round";
+      const camera = this.camera();
+      const step = this.grid ? this.drawGrid(ctx, camera) : null;
+      const majorStep = step === null ? null : step * GRID_MAJOR_INTERVAL;
+      if (step !== this.gridStep) {
+        this.gridStep = step;
+        this.callbacks.grid?.(step, majorStep);
+      }
+      const faces = [];
+      const model = this.preview?.repositioned || this.paths;
+      for (const entry of [...model, ...this.attachments]) {
+        const selected = entry.id && entry.id === this.selected;
+        for (const tube of entry.paths) {
+          if (selected && tube.points) stroke(ctx, tube.points.map(camera.point), this.theme.accentHalo, 2 * tube.radius * this.scale + 6);
+          const specialized = entry.item?.entity.category === "specialized" && tube.style !== "thread";
+          const variant = selected ? "selection" : specialized ? "specialized" : "";
+          tubeFaces(tube, camera, faces, variant);
+        }
+      }
+      faces.sort((a, b) => a.depth - b.depth);
+      this.drawFaces(ctx, faces);
+      if (majorStep !== null) this.drawOrigin(ctx, camera, majorStep);
+      if (this.preview?.paths) {
+        const next = [];
+        for (const tube of this.preview.paths) tubeFaces(tube, camera, next, "preview");
+        next.sort((a, b) => a.depth - b.depth);
+        ctx.globalAlpha = 0.59;
+        this.drawFaces(ctx, next);
+        ctx.globalAlpha = 1;
+        const end = this.preview.end;
+        if (end) {
+          const [x, y] = camera.point(end.point);
+          circle(ctx, x, y, 5, this.theme.markerFill, this.theme.marker, 1.25);
+        }
+      }
+      this.drawMarkers(ctx, camera);
+      this.drawAnchors(ctx, camera);
+      this.drawSelection(ctx, camera);
+      if (this.transformPivot) this.drawTransformPivot(ctx, camera);
+      this.drawAxes(ctx, camera);
+    }
+
+    drawFaces(ctx, faces) {
+      const solids = this.theme.solids;
+      for (const face of faces) {
+        const base = solids[face.variant] || solids[face.style] || solids.pipe;
+        if (face.center) {
+          const [x, y] = face.center;
+          const radius = Math.max(0.2, face.radius);
+          const gradient = ctx.createRadialGradient(x - radius * 0.32, y - radius * 0.49, 0, x, y, radius);
+          gradient.addColorStop(0, `rgb(${base.map(c => Math.min(255, Math.round(c * 1.23))).join(" ")})`);
+          gradient.addColorStop(1, `rgb(${base.map(c => Math.round(c * 0.6)).join(" ")})`);
+          circle(ctx, x, y, radius, gradient);
+          continue;
+        }
+        const shade = face.style === "interior" ? 0.28 : 0.73 + 0.38 * Math.max(-0.2, face.light);
+        const color = `rgb(${base.map(value => Math.min(255, Math.round(value * shade))).join(" ")})`;
+        ctx.beginPath();
+        for (const polygon of [face.points, face.inner].filter(Boolean)) {
+          ctx.moveTo(polygon[0][0], polygon[0][1]);
+          for (const [x, y] of polygon.slice(1)) ctx.lineTo(x, y);
+          ctx.closePath();
+        }
+        ctx.fillStyle = color;
+        ctx.fill("evenodd");
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 0.34;
+        ctx.stroke();
+      }
+    }
+
+    drawGrid(ctx, camera) {
+      const { width, height, scale } = this;
+      const theme = this.theme;
+      const step = gridSpacing(scale);
+      const planeAxis = workPlaneAxis(camera.view);
+      const reference = M.ORIGIN.point;
+      const axes = [0, 1, 2].filter(axis => axis !== planeAxis);
+      // Project the full viewport onto the grid plane so panning cannot leave the grid's coverage.
+      const corners = [[0, 0], [width, 0], [0, height], [width, height]]
+        .map(([x, y]) => pointOnPlane(camera, x, y, reference, planeAxis));
+      const ranges = axes.map(axis => {
+        const coordinates = corners.map(point => point[axis] / step);
+        return [Math.floor(Math.min(...coordinates)), Math.ceil(Math.max(...coordinates))];
+      });
+      const minor = new Path2D();
+      const major = new Path2D();
+      for (const [index, axis] of axes.entries()) {
+        const perpendicular = axes[1 - index];
+        const start = reference.slice();
+        const end = reference.slice();
+        start[perpendicular] = ranges[1 - index][0] * step;
+        end[perpendicular] = ranges[1 - index][1] * step;
+        const [first, last] = ranges[index];
+        for (let offset = 0; offset <= last - first; offset++) {
+          const i = first + offset;
+          start[axis] = end[axis] = i * step;
+          const [x1, y1] = camera.point(start);
+          const [x2, y2] = camera.point(end);
+          const path = i % GRID_MAJOR_INTERVAL === 0 ? major : minor;
+          path.moveTo(x1, y1);
+          path.lineTo(x2, y2);
+        }
+      }
+      ctx.lineWidth = 0.8;
+      ctx.strokeStyle = theme.gridMinor;
+      ctx.stroke(minor);
+      ctx.lineWidth = 1.1;
+      ctx.strokeStyle = theme.gridMajor;
+      ctx.stroke(major);
+      return step;
+    }
+
+    drawTransformPivot(ctx, camera) {
+      const [x, y] = camera.point(this.transformPivot);
+      const theme = this.theme;
+      circle(ctx, x, y, 8, theme.markerFill, theme.highlight, 1.5);
+      stroke(ctx, [[x - 4, y], [x + 4, y]], theme.highlight, 1.5);
+      stroke(ctx, [[x, y - 4], [x, y + 4]], theme.highlight, 1.5);
+    }
+
+    drawOrigin(ctx, camera, axisLength) {
+      const origin = camera.point(M.ORIGIN.point);
+      const endpoints = [[axisLength, 0, 0], [0, axisLength, 0], [0, 0, axisLength]];
+      endpoints.forEach((endpoint, axis) => stroke(ctx, [origin, camera.point(endpoint)], this.theme.axis[axis], 1.6));
+      ctx.font = '11px "Cascadia Mono", monospace';
+      ctx.fillStyle = this.theme.neutral;
+      ctx.fillText("0, 0, 0", origin[0] + 5, origin[1] + 25);
+    }
+
+    drawMarkers(ctx, camera) {
+      const theme = this.theme;
+      const targets = this.scene.targets.filter(port => !port.anchor);
+      for (const port of targets) {
+        const active = this.target === port.key;
+        if (!this.markers && !this.placing && !active) continue;
+        const [x, y] = camera.point(port.point);
+        if (x < -10 || x > this.width + 10 || y < -10 || y > this.height + 10) continue;
+        circle(ctx, x, y, active ? 13 : 10, theme.accentHalo);
+        circle(ctx, x, y, active ? 6 : 4.5, theme.markerFill, active ? theme.highlight : theme.marker, active ? 1.8 : 1.3);
+        if (active) circle(ctx, x, y, 2.25, theme.highlight);
+        if (active && this.placing) {
+          const label = port.item ? port.item.label + " / " + port.name : "Origin";
+          ctx.font = '11px "Cascadia Mono", monospace';
+          const width = ctx.measureText(label).width + 18;
+          const tx = Math.max(12, Math.min(this.width - width - 12, x + 13));
+          const ty = y - 28;
+          box(ctx, tx, ty, width, 20, theme.markerFill, theme.labelBorder);
+          ctx.fillStyle = theme.label;
+          ctx.fillText(label, tx + 9, ty + 14);
+        }
+      }
+    }
+
+    drawAnchors(ctx, camera) {
+      const theme = this.theme;
+      for (const anchor of this.anchors()) {
+        const editing = anchor === this.anchorPreview;
+        const hasTarget = anchor.ports.some(port => port.key === this.target);
+        if (!editing && !this.markers && !this.placing && !hasTarget) continue;
+        const base = camera.point(anchor.point);
+        for (const port of anchor.ports) {
+          const center = camera.point(port.point);
+          const occupied = this.scene.links.has(port.key);
+          const active = port.key === this.target;
+          ctx.globalAlpha = editing || active ? 1 : occupied ? 0.38 : 0.73;
+          ctx.setLineDash([4, 4]);
+          stroke(ctx, [base, center], theme.anchor, 1.2);
+          ctx.setLineDash([]);
+          if (occupied && !editing) continue;
+          const along = camera.point(add(port.point, mul(port.vector, 22 / this.scale)));
+          const dx = along[0] - center[0], dy = along[1] - center[1];
+          if (Math.hypot(dx, dy) >= 6) {
+            const [u, v] = unit([dx, dy]);
+            stroke(ctx, [center, along], theme.anchor, 1.5);
+            stroke(ctx, [[along[0] - 5 * u + 3 * v, along[1] - 5 * v - 3 * u], along,
+              [along[0] - 5 * u - 3 * v, along[1] - 5 * v + 3 * u]], theme.anchor, 1.4);
+          }
+          circle(ctx, center[0], center[1], active ? 6.5 : 4.8, theme.overlay, theme.anchor, active ? 2 : 1.4);
+          if (editing || active) {
+            ctx.font = '11px "Cascadia Mono", monospace';
+            const label = editing ? port.name : anchor.label + " · " + port.name;
+            const width = ctx.measureText(label).width + 12;
+            const x = Math.min(this.width - width - 8, Math.max(8, center[0] + 9));
+            const y = center[1] - 26;
+            box(ctx, x, y, width, 19, theme.overlay, theme.anchor);
+            ctx.fillStyle = theme.anchor;
+            ctx.fillText(label, x + 6, y + 13);
+          }
+        }
+        ctx.globalAlpha = 1;
+        const [x, y] = base;
+        stroke(ctx, [[x - 5, y], [x, y - 5], [x + 5, y], [x, y + 5], [x - 5, y]], theme.anchor, 1.3);
+      }
+    }
+
+    drawSelection(ctx, camera) {
+      const theme = this.theme;
+      const item = this.scene.items.get(this.selected);
+      if (!item || this.placing || this.width < 310) return;
+      const portA = item.ports[0].point;
+      const portB = item.ports.at(-1).point;
+      const [x1, y1] = camera.point(portA);
+      const [x2, y2] = camera.point(portB);
+      const x = (x1 + x2) / 2;
+      const y = (y1 + y2) / 2;
+      if (x < 15 || x > this.width - 15 || y < 20 || y > this.height - 24) return;
+      const label = item.label + "  ·  " + (item.part.kind === "pipe" ? M.mm(item.span) : item.entity.name);
+      ctx.font = '600 12px "Cascadia Mono", monospace';
+      const width = ctx.measureText(label).width + 20;
+      const left = Math.max(12, Math.min(this.width - width - 12, x - width / 2));
+      stroke(ctx, [[x, y - 6], [x, y - 18]], theme.labelLine, 1);
+      box(ctx, left, y - 43, width, 25, theme.markerFill, theme.labelBorder);
+      ctx.fillStyle = theme.label;
+      ctx.fillText(label, left + 10, y - 27);
+    }
+
+    drawAxes(ctx, camera) {
+      const origin = [this.width - 53, 108];
+      const theme = this.theme;
+      const orientation = [
+        { vector: [1, 0, 0], label: "X", color: theme.axis[0] },
+        { vector: [0, 1, 0], label: "Y", color: theme.axis[1] },
+        { vector: [0, 0, 1], label: "Z", color: theme.axis[2] },
+      ].map(axis => ({ ...axis, depth: dot(axis.vector, camera.view) })).sort((a, b) => a.depth - b.depth);
+      circle(ctx, ...origin, 34, theme.overlay, theme.overlayBorder);
+      for (const axis of orientation) {
+        const point = [origin[0] + dot(axis.vector, camera.right) * 23, origin[1] - dot(axis.vector, camera.up) * 23];
+        if (Math.hypot(point[0] - origin[0], point[1] - origin[1]) < 5) continue;
+        stroke(ctx, [origin, point], axis.color, 1.7);
+        circle(ctx, ...point, 7.5, theme.overlay, axis.color, 1);
+        ctx.font = '600 9px "Cascadia Mono", monospace';
+        ctx.textAlign = "center";
+        ctx.fillStyle = axis.color;
+        ctx.fillText(axis.label, point[0], point[1] + 3.3);
+        ctx.textAlign = "start";
+      }
+      circle(ctx, ...origin, 2.4, theme.neutral);
+    }
+
+    hit(x, y) {
+      const camera = this.camera();
+      const portTargets = [...this.scene.targets.filter(port => !port.anchor), ...this.scene.targets.filter(port => port.anchor)];
+      let closest = null;
+      if (this.markers || this.placing) {
+        for (const port of portTargets) {
+          const center = camera.point(port.point);
+          const distance = Math.hypot(x - center[0], y - center[1]);
+          if (distance > 12 || (closest && closest.distance < distance)) continue;
+          closest = { kind: "port", key: port.key, distance };
+        }
+      }
+      if (closest) return closest;
+      if (this.markers && !this.placing) {
+        for (const anchor of this.scene.anchors.values()) {
+          const point = camera.point(anchor.point);
+          if (Math.hypot(x - point[0], y - point[1]) <= 9) return { kind: "anchor", id: anchor.definition.id };
+        }
+      }
+      let component = null;
+      for (const { id, paths } of this.paths) {
+        for (const tube of paths) {
+          const points = (tube.points || [tube.point, tube.point]).map(camera.point);
+          const radius = Math.max(5, tube.radius * this.scale + 4);
+          for (let i = 1; i < points.length; i++) {
+            const test = screenDistance(x, y, points[i - 1], points[i]);
+            if (test.distance > radius || (component && component.depth > test.depth)) continue;
+            component = { kind: "part", id, depth: test.depth };
+          }
+        }
+      }
+      return component;
+    }
+
+    zoomAt(factor, x, y) {
+      const original = this.scale;
+      this.scale = Math.min(40, Math.max(0.00006, original * factor));
+      const relative = this.scale / original;
+      const anchor = [this.width / 2, this.height * 0.48];
+      this.shift = this.shift.map((shift, i) => (shift - [x, y][i] + anchor[i]) * relative + [x, y][i] - anchor[i]);
+      this.queue();
+    }
+
+    bindInput() {
+      const canvas = this.canvas;
+      canvas.addEventListener("contextmenu", event => event.preventDefault());
+      canvas.addEventListener("pointerdown", event => {
+        if (event.button > 2) return;
+        canvas.setPointerCapture(event.pointerId);
+        this.pointers.set(event.pointerId, [event.clientX, event.clientY]);
+        this.drag = { x: event.clientX, y: event.clientY, moved: this.pointers.size > 1,
+          mode: event.button === 0 && !event.shiftKey ? this.mode : "pan" };
+      });
+      canvas.addEventListener("pointermove", event => {
+        if (!this.pointers.has(event.pointerId) || !this.drag) return;
+        const next = [event.clientX, event.clientY];
+        const last = this.pointers.get(event.pointerId);
+        const [dx, dy] = sub(next, last);
+        this.pointers.set(event.pointerId, next);
+        if (this.pointers.size > 1) {
+          const other = [...this.pointers].find(([id]) => id !== event.pointerId)[1];
+          const before = length(sub(last, other));
+          const after = length(sub(next, other));
+          const rect = canvas.getBoundingClientRect();
+          if (before > 2 && after > 2) this.zoomAt(after / before, (next[0] + other[0]) / 2 - rect.left, (next[1] + other[1]) / 2 - rect.top);
+          this.drag.moved = true;
+          return;
+        }
+        if (!this.drag.moved && Math.hypot(event.clientX - this.drag.x, event.clientY - this.drag.y) < 4) return;
+        this.drag.moved = true;
+        canvas.classList.add("dragging");
+        if (this.drag.mode === "pan") {
+          this.shift[0] += dx;
+          this.shift[1] += dy;
+        } else {
+          this.azimuth -= dx * 0.009;
+          this.elevation = Math.max(-1.52, Math.min(1.556, this.elevation + dy * 0.009));
+          this.view = "orbit";
+          this.callbacks.view?.("orbit");
+        }
+        this.queue();
+      });
+      const release = event => {
+        const wasDragging = this.drag?.moved;
+        this.pointers.delete(event.pointerId);
+        if (this.pointers.size) return;
+        this.drag = null;
+        canvas.classList.remove("dragging");
+        if (event.type !== "pointerup" || event.button !== 0 || wasDragging) return;
+        const rect = canvas.getBoundingClientRect();
+        const point = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+        this.callbacks.pick?.(this.hit(point.x, point.y), point);
+      };
+      canvas.addEventListener("pointerup", release);
+      canvas.addEventListener("pointercancel", release);
+      canvas.addEventListener("wheel", event => {
+        event.preventDefault();
+        const rect = canvas.getBoundingClientRect();
+        this.zoomAt(Math.exp(-Math.sign(event.deltaY) * Math.min(450, Math.abs(event.deltaY)) * 0.0019),
+          event.clientX - rect.left, event.clientY - rect.top);
+      }, { passive: false });
+    }
+  }
+
+  M.Viewport = Viewport;
+  M.cameraAxes = axes;
+  M.cameraViews = VIEWS;
+})();
