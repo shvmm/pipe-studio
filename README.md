@@ -69,6 +69,14 @@ connection and moves the selected component and everything downstream. A run
 that starts at an anchor releases its anchor port when transformed. Transforms
 support undo and are saved in project files.
 
+## Remove parts
+
+Select a pipe or fitting and choose **Remove**. **This part only** keeps
+remaining parts in place. Branches released from their parent become
+independent runs. To remove a branch too, choose the connected port that
+leads into it. The dialog shows the affected part and attachment counts
+before you confirm. Undo restores the whole removal in one step.
+
 ## Start an independent run
 
 Choose **Anchor** in the 3D toolbar. Set its position by clicking the view or

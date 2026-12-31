@@ -896,7 +896,7 @@
       (pipe ? specifications + connections : connections + specifications) +
       (pipe ? "" : rollControl(part.roll, placedFittingRolls(item), "selected")) +
       '<div class="footer-actions">' + action("edit-definition", "Catalog entry", "edit", "small") +
-      action("remove-part", "Remove", "trash", "small danger") + "</div>";
+      action("remove-part", "Remove", "trash", "small danger", 'aria-haspopup="dialog"') + "</div>";
   }
 
   function renderTransform(item) {
@@ -2073,26 +2073,45 @@
   function removePart() {
     if (!selected || selectedParts.size > 1) return;
     const item = scene.items.get(selected);
-    const remove = M.branchIds(project.layout.parts, selected);
-    const text = remove.size === 1 ? "Remove " + item.label + " · " + item.entity.name + "?" :
-      "Remove " + item.label + " and its " + plural(remove.size - 1, "downstream component") + "?";
-    const perform = () => {
-      mutate(next => {
-        next.layout.parts = next.layout.parts.filter(part => !remove.has(part.id));
-        next.layout.attachments = next.layout.attachments.filter(attachment => !remove.has(attachment.partId));
-      }, () => {
-        activeTarget = item.part.mount ? M.mountKey(item.part.mount) : M.ORIGIN.key;
-        selected = item.part.mount?.partId || null;
-        selectedParts.clear();
-        draft = null;
-        const anchor = scene.anchors.get(item.part.mount?.anchorId);
-        anchorDraft = anchor ? M.clone(anchor.definition) : null;
-        anchorExpanded = item.part.mount?.portId || null;
-      });
-      toast("Removed " + plural(remove.size, "component") + ".");
+    const partId = item.part.id;
+    const directions = item.ports.flatMap(port => {
+      const linked = scene.links.get(port.key);
+      if (!linked?.item) return [];
+      const axis = M.DIRECTION[directionAt(port)]?.label;
+      return [[port.id, [port.name, axis, "Toward " + linked.item.label].filter(Boolean).join(" · ")]];
+    });
+    showSmall("Remove " + item.label + " · " + item.entity.name,
+      (directions.length ? field("Removal direction", '<select name="remove-direction" aria-describedby="remove-summary" autofocus>' +
+        options([["", "This part only"], ...directions], "") + "</select>") : "") +
+      '<p id="remove-summary" class="note warning" aria-live="polite"></p>',
+      "Remove", form => {
+        const removed = M.removalIds(scene, partId, form.elements.namedItem("remove-direction")?.value);
+        const next = M.removeParts(project, scene, removed);
+        const mount = item.part.mount;
+        replace(next, () => {
+          activeTarget = mount ? M.mountKey(mount) : M.ORIGIN.key;
+          selected = mount?.partId && visiblePart(mount.partId) ? mount.partId : null;
+          const anchor = scene.anchors.get(mount?.anchorId);
+          anchorDraft = anchor ? M.clone(anchor.definition) : null;
+          anchorExpanded = anchor ? mount.portId : null;
+          draft = null;
+          transformDraft = null;
+          selectedParts.clear();
+        }, M.resolve(next, scene.maps));
+        toast("Removed " + plural(removed.size, "part") + ".");
+      }, true);
+
+    const direction = smallDialog.querySelector('[name="remove-direction"]');
+    const summarize = () => {
+      const removed = M.removalIds(scene, partId, direction?.value);
+      const attachments = project.layout.attachments.filter(attachment => removed.has(attachment.partId)).length;
+      const hidden = [...removed].filter(id => !visiblePart(id)).length;
+      $("#remove-summary").textContent = "Removes " + plural(removed.size, "part") +
+        (hidden ? " (" + hidden + " on hidden layers)" : "") +
+        (attachments ? " and " + plural(attachments, "installed attachment") : "") + ". Undo restores the removal.";
     };
-    if (remove.size > 1) showSmall("Remove branch", "<p>" + html(text) + " Undo restores the branch.</p>", "Remove branch", perform, true);
-    else perform();
+    direction?.addEventListener("change", summarize);
+    summarize();
   }
 
   function resetLayout(next, nextScene = M.resolve(next)) {

@@ -753,10 +753,49 @@
     return uses;
   }
 
-  function branchIds(parts, partId) {
+  function removalIds(scene, partId, portId) {
+    const item = scene.items.get(partId);
+    must(item, "Select a pipe or fitting to remove.");
     const result = new Set([partId]);
-    for (const part of parts) if (result.has(part.mount?.partId)) result.add(part.id);
+    if (!portId) return result;
+
+    const neighbor = scene.links.get(key(partId, portId))?.item;
+    must(neighbor, "Choose a port connected to a pipe or fitting.");
+    const pending = [neighbor];
+    result.add(neighbor.part.id);
+    while (pending.length) {
+      for (const port of pending.pop().ports) {
+        const next = scene.links.get(port.key)?.item;
+        if (!next || result.has(next.part.id)) continue;
+        result.add(next.part.id);
+        pending.push(next);
+      }
+    }
     return result;
+  }
+
+  function removeParts(project, scene, removed) {
+    const parts = project.layout.parts.filter(part => !removed.has(part.id)).map(part => {
+      const item = scene.items.get(part.id);
+      let remaining = part;
+      if (removed.has(part.mount?.partId)) {
+        const root = scene.items.get(item.runRootId);
+        const freeStart = { position: item.inlet.point, direction: item.mountAxis,
+          rotation: root.part.freeStart?.rotation || IDENTITY_ROTATION };
+        remaining = { ...part, mount: null, freeStart };
+      }
+      if (part.kind === "pipe" && part.length.mode === "cut") {
+        // Keep surviving endpoints fixed when a socket disappears.
+        const releasedDepth = item.ports.reduce((total, port) => {
+          const linked = scene.links.get(port.key);
+          return total + (removed.has(linked?.item?.part.id) ? linked.depth : 0);
+        }, 0);
+        if (releasedDepth) remaining = { ...remaining, length: { mode: "cut", value: part.length.value - releasedDepth } };
+      }
+      return remaining;
+    });
+    const attachments = project.layout.attachments.filter(attachment => !removed.has(attachment.partId));
+    return { ...project, layout: { ...project.layout, parts, attachments } };
   }
 
   // Tube diameters are whole millimeters. Rendering a diameter uses half its width on each side.
@@ -961,7 +1000,7 @@
     CATALOG_FIELDS, PORT_FIELDS, PORT_OFFSETS, catalogEntity, catalogPortValue, catalogNameKey, availableCatalogName,
     IDENTITY_ROTATION, rotateStep, transformProject, DEFAULT_LAYER, COLOUR_DIGITS, isPipeColour, visibleScene,
     id, clone, key, anchorKey, mountKey, number, mm, roundMm, positionMm, templatePorts, starterSchema, blankProject, exampleProject, compatible, resolveAnchor,
-    readSchema, readProject, portPositionMm, portDepthMm, validateSchema, resolve, report, references, branchIds, pipeFittingDistance,
+    readSchema, readProject, portPositionMm, portDepthMm, validateSchema, resolve, report, references, removalIds, removeParts, pipeFittingDistance,
     tubesForItem, tubesForAttachment, fittingOrientations, fittingPortGroups, bounds, pipeClearances,
   };
 })();
