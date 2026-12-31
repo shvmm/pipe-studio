@@ -107,6 +107,7 @@
   let placementStep = FINE_STEP_MM;
   let anchorExpanded = null;
   let draftResult = null;
+  let placementLayerId = M.DEFAULT_LAYER.id;
   let palette = "fittings";
   let inspector = "selection";
   let toastTimer;
@@ -121,6 +122,7 @@
   const catalog = { tab: "pipes", type: "pipes", id: null, fresh: null, edited: null, separateSizes: false, portGroups: null, error: "" };
   const catalogDialog = $("#catalog-dialog");
   const finalDialog = $("#final-dialog");
+  const layersDialog = $("#layers-dialog");
   const shortcutsDialog = $("#shortcuts-dialog");
   const smallDialog = $("#small-dialog");
 
@@ -226,6 +228,11 @@
 
   function reconcile() {
     if (selected && !scene.items.has(selected)) selected = null;
+    placementLayerId = placementLayer();
+    if (draft && !scene.layers.has(draft.layerId)) draft.layerId = placementLayerId;
+    if (anchorDraft?.layerId && !scene.layers.has(anchorDraft.layerId)) {
+      anchorDraft.layerId = scene.anchors.get(anchorDraft.id)?.layerId || placementLayerId;
+    }
     if (!selected) transformDraft = null;
     if (!targetPort(activeTarget)) activeTarget = null;
     if (!draft) return;
@@ -237,7 +244,8 @@
   function targetPort(portKey) {
     if (portKey === M.ORIGIN.key) return scene.originAvailable ? M.ORIGIN : null;
     if (!portKey || scene.links.has(portKey) || scene.assigned.has(portKey)) return null;
-    return scene.ports.get(portKey) || null;
+    const port = scene.ports.get(portKey);
+    return port && scene.layers.get((port.item || port.anchor).layerId).visible ? port : null;
   }
 
   function portName(port) {
@@ -250,18 +258,20 @@
   }
 
   function listTargetOptions(target) {
-    return scene.targets.length ? scene.targets.map(port => option(port.key, portName(port), target)).join("") : option("", "No open ports");
+    const visible = M.visibleScene(scene).targets;
+    return visible.length ? visible.map(port => option(port.key, portName(port), target)).join("") : option("", "No visible open ports");
   }
 
   function chooseDefaultTarget(kind, entity) {
-    const candidates = scene.targets.filter(port => {
+    const visible = M.visibleScene(scene).targets;
+    const candidates = visible.filter(port => {
       if (!port.item) return true;
       if (kind === "pipe") return M.compatible(port, { diameter: entity.diameter, connection: "pipe" });
       if (kind === "fitting") return matchingInlet(entity, port);
       return true;
     });
     const compatiblePart = candidates.find(port => port.item?.part.id === selected) || candidates.findLast(port => port.item);
-    return (compatiblePart || candidates[0] || scene.targets.at(-1))?.key || "";
+    return (compatiblePart || candidates[0] || visible.at(-1))?.key || "";
   }
 
   function matchingInlet(entity, port) {
@@ -312,6 +322,7 @@
     transformDraft = null;
     draft = {
       id: M.id(), kind, entityId, target: target?.key || "",
+      layerId: placementLayer(),
       direction: draft?.direction || M.ORIGIN_DIRECTION, roll: 0,
       inlet: kind === "fitting" ? (matchingInlet(entity, target) || entity.ports[0]).id : "start",
       lengthMode: "span", value: kind === "pipe" ? String(Math.max(1, Math.min(1000, entity.stock - (target?.depth || 0)))) : "",
@@ -332,6 +343,7 @@
     const offsetDirection = M.DIRECTIONS.find(dir => dir.vector[2] === 0 && Math.abs(M.math.dot(dir.vector, forward)) < 1e-6).key;
     anchorDraft = {
       id: M.id(), position: source.point.map(M.roundMm),
+      layerId: placementLayer(),
       ports: [0, 100].map(separation => ({ id: M.id(), direction, offsetDirection, separation })),
     };
     anchorExpanded = anchorDraft.ports[1].id;
@@ -361,7 +373,7 @@
     selected = null;
     draft = null;
     transformDraft = null;
-    activeTarget = portKey || anchor.ports.find(port => !scene.links.has(port.key))?.key || null;
+    activeTarget = portKey || anchor.ports.find(port => targetPort(port.key))?.key || null;
     anchorExpanded = scene.ports.get(activeTarget)?.id || anchorExpanded;
     inspector = "selection";
     render();
@@ -441,6 +453,7 @@
     const save = $('[data-action="save-anchor"]');
     try {
       const preview = M.resolveAnchor(anchorDraft, anchorLabel());
+      if (positioningAnchor() && !scene.layers.get(anchorDraft.layerId).visible) throw new Error("Show the anchor's layer before placing it.");
       if (message) message.hidden = true;
       if (save) save.disabled = false;
       return preview;
@@ -559,10 +572,12 @@
   }
 
   function draftPart() {
+    if (!scene.layers.get(draft.layerId).visible) throw new Error("Show this layer before placing the part.");
     const source = targetPort(draft.target);
     if (!source) throw new Error("Choose an open port to continue.");
     const part = {
       id: draft.id, kind: draft.kind, entityId: draft.entityId, direction: draft.direction, roll: draft.roll,
+      layerId: draft.layerId,
       mount: source.anchor ? { anchorId: source.anchor.definition.id, portId: source.id } :
         source.item ? { partId: source.item.part.id, portId: source.id } : null,
     };
@@ -649,8 +664,8 @@
         const source = portName(scene.ports.get(M.mountKey(mount)));
         warning.textContent = mount.partId ? "Applying disconnects this branch at " + source + "." : "Applying releases " + source + ".";
       }
-      const previewScene = result?.scene || scene;
-      viewport.setScene(previewScene, { selected, transformPivot: previewScene.items.get(selected).inlet.point });
+      const previewScene = M.visibleScene(result?.scene || scene);
+      viewport.setScene(previewScene, { selected, transformPivot: previewScene.items.get(selected)?.inlet.point });
       return;
     }
     let preview = null;
@@ -667,7 +682,8 @@
       const button = $('#inspector-body [data-action="place"]');
       if (button) button.disabled = !draftResult;
       if (draftResult) {
-        const { item, scene: resultScene } = draftResult;
+        const { item } = draftResult;
+        const resultScene = M.visibleScene(draftResult.scene);
         preview = {
           paths: M.tubesForItem(item),
           bounds: M.bounds(resultScene),
@@ -677,14 +693,20 @@
         };
         if (message) message.hidden = true;
       }
-      const counterpart = $("#draft-counterpart");
-      if (counterpart) counterpart.value = draftResult ? M.mm(draft.lengthMode === "span" ? draftResult.item.cut : draftResult.item.span) : "—";
+      for (const field of $("#inspector-body").querySelectorAll("[data-draft-length]")) {
+        if (field.dataset.draftLength !== draft.lengthMode) field.value = draftResult?.item[field.dataset.draftLength] ?? "";
+      }
+      const output = $("#draft-output-position");
+      if (output) output.textContent = preview?.end && preview.end.id !== draft.inlet ?
+        preview.end.name + " · " + portCoordinates(preview.end) : "";
     }
-    viewport.setScene(scene, {
+    const anchor = previewAnchor();
+    const showAnchor = anchor && scene.layers.get(anchor.definition.layerId ?? M.DEFAULT_LAYER.id).visible;
+    viewport.setScene(M.visibleScene(scene), {
       selected: draft ? null : selected,
       preview, target: draft?.target || activeTarget || (scene.originAvailable && !scene.anchors.size ? M.ORIGIN.key : null),
       placing: !!draft,
-      anchorPreview: previewAnchor(),
+      anchorPreview: showAnchor ? anchor : null,
       positioningAnchor: positioningAnchor(),
     });
   }
@@ -764,11 +786,18 @@
       const installed = scene.assigned.get(port.key);
       const status = installed ? installed.entity.name : link ? portName(link) : "Open";
       const tag = link || installed ? "div" : "button";
-      const attributes = tag === "button" ? 'data-action="target" data-target="' + html(port.key) + '"' : "";
+      const attributes = tag === "button" ? 'data-action="target" data-target="' + html(port.key) + '"' +
+        (targetPort(port.key) ? "" : " disabled") : "";
+      const coordinates = tag === "button" && item.part.kind === "fitting" && (port !== item.inlet || activeTarget === port.key) ?
+        '<small class="port-position">' + html(portCoordinates(port)) + "</small>" : "";
       return "<" + tag + ' class="port-row' + (activeTarget === port.key ? " active" : "") + '" ' + attributes + '><span class="port-dot ' +
         (installed ? "attached" : link ? "linked" : "") + '"></span><span><strong>' + html(port.name) + "</strong><small>" +
-        html(connectionName(port) + " · " + status) + "</small></span>" + (tag === "button" ? icon("port") : "") + "</" + tag + ">";
+        html(connectionName(port) + " · " + status) + "</small>" + coordinates + "</span>" + (tag === "button" ? icon("port") : "") + "</" + tag + ">";
     }).join("") + "</div>";
+  }
+
+  function portCoordinates(port) {
+    return port.point.map((value, axis) => "XYZ"[axis] + " " + M.number(value)).join(" · ") + " mm";
   }
 
   function props(entries) {
@@ -776,8 +805,8 @@
       '<div class="property"><dt>' + html(label) + "</dt><dd>" + html(value) + "</dd></div>").join("") + "</dl>";
   }
 
-  function pipeFittingMeasurement(item) {
-    const { start, end, distance } = M.pipeFittingDistance(item, scene.links);
+  function pipeFittingMeasurement(item, links = scene.links) {
+    const { start, end, distance } = M.pipeFittingDistance(item, links);
     const label = "Fitting centre to centre";
     const endpoints = distance === null ? "" : start.label + " to " + end.label;
     const missing = [start, end].filter(fitting => fitting && !fitting.axisCenter).map(fitting => fitting.label);
@@ -795,20 +824,26 @@
     const properties = pipe ? props([["Pipe size", "Ø" + M.mm(entity.diameter)], ["Stock limit", M.mm(entity.stock)],
       ["Start insertion", M.mm(item.startDepth)], ["End insertion", M.mm(item.endDepth)]]) :
       props(item.ports.map(port => [port.name, "Ø" + M.number(port.diameter) + (port.depth ? " / " + M.mm(port.depth) + " depth" : " mm")]));
+    const specifications = '<section class="inspector-block"><h3>' + (pipe ? "Specifications" : "Port sizes and depths") +
+      "</h3>" + properties + "</section>";
+    const connections = '<section class="inspector-block"><h3>Connections</h3>' + portRows(item) +
+      (active ? '<p class="note">Choose a part to place at ' + html(active.name) + ".</p>" : "") + "</section>";
     return '<div class="inspector-card">' +
       entityHeading(entity, pipe ? "pipe" : entity.shape, pipe ? "Pipe" : entity.category, item.label, pipe ? "pipe-type" : entity.category) +
       (entity.description ? '<p class="note">' + html(entity.description) + "</p>" : "") +
       action("transform", "Transform", "transform", "small transform-entry") +
-      "</div>" +
+      layerField(item.layerId, 'data-part-layer') + "</div>" +
       (pipe ? '<section class="inspector-block"><h3>Pipe lengths</h3><div class="field-row">' +
         field("Exposed length", boxNumber("span", item.span, "mm", 'min="1" data-edit-length="span"')) +
         field("Cut length", boxNumber("cut", item.cut, "mm", 'min="1" data-edit-length="cut"')) +
         '</div><p class="note">Exposed length is cut length minus both insertion depths.</p>' +
         '<div id="pipe-fitting-measurement" class="pipe-fitting-measurement" aria-live="polite">' + pipeFittingMeasurement(item) +
-        '</div><div id="selection-error" class="field-error" role="alert" hidden></div></section>' : "") +
-      '<section class="inspector-block"><h3>' + (pipe ? "Specifications" : "Port sizes and depths") + "</h3>" + properties + "</section>" +
-      '<section class="inspector-block"><h3>Connections</h3>' + portRows(item) +
-      (active ? '<p class="note">Choose a part to place at ' + html(active.name) + ".</p>" : "") + "</section>" +
+        '</div><div id="selection-error" class="field-error" role="alert" hidden></div></section>' +
+        '<section class="inspector-block pipe-colour"><h3>Colour</h3><div class="pipe-colour-control">' +
+        colourSwatch(part.colour) + action("pipe-colour", part.colour?.toUpperCase() || "Choose colour", "", "small",
+          'aria-label="Choose pipe colour" aria-haspopup="dialog"') +
+        "</div></section>" : "") +
+      (pipe ? specifications + connections : connections + specifications) +
       (pipe ? "" : rollControl(part.roll, placedFittingRolls(item), "selected")) +
       '<div class="footer-actions">' + action("edit-definition", "Catalog entry", "edit", "small") +
       action("remove-part", "Remove", "trash", "small danger") + "</div>";
@@ -850,16 +885,16 @@
     return '<div class="inspector-card">' + entityHeading(entity, pipe ? "pipe" : entity.shape, "Placing " + draft.kind, "", pipe ? "pipe-type" : entity.category) +
       '</div><section class="inspector-block"><h3>Placement</h3>' +
       field("Connect at", '<select id="draft-target">' + listTargetOptions(draft.target) + "</select>") +
+      layerField(draft.layerId, 'id="draft-layer"') +
       (inletChoices.length > 1 ? field("Fitting inlet", '<select id="draft-inlet">' + options(inletChoices, draft.inlet) + "</select>") : "") +
       (port?.vector ? '<p class="note">Direction follows the port' + (axis ? " <strong>" + html(axis.label) + "</strong>" : "") + ".</p>" : "") + "</section>" +
       (port === M.ORIGIN ? '<section class="inspector-block"><h3>Direction</h3>' + directions(draft.direction) + "</section>" : "") +
       (pipe ? '<section class="inspector-block"><h3>Pipe lengths</h3>' +
-        field("Enter length as", '<select id="draft-length-mode">' + options([["span", "Exposed"], ["cut", "Cut length"]], draft.lengthMode) + "</select>") +
-        '<div class="field-row draft-lengths">' +
-        field(draft.lengthMode === "span" ? "Exposed" : "Cut length", boxNumber("draft-value", draft.value, "mm", 'id="draft-value" min="1"')) +
-        field(draft.lengthMode === "span" ? "Cut length" : "Exposed", '<input id="draft-counterpart" type="text" readonly value="—">') +
-        '</div><p class="note">Stock limit ' + html(M.mm(entity.stock)) + ".</p></section>" :
-        rollControl(draft.roll, rolls, "draft")) +
+        '<div class="field-row">' +
+        [["span", "Exposed length"], ["cut", "Cut length"]].map(([mode, label]) => field(label,
+          boxNumber(mode, draft.lengthMode === mode ? draft.value : "", "mm", 'min="1" data-draft-length="' + mode + '"'))).join("") +
+        '</div><p class="note">Cut length includes socket insertion. Stock limit ' + html(M.mm(entity.stock)) + ".</p></section>" :
+        rollControl(draft.roll, rolls, "draft") + '<p id="draft-output-position" class="note port-position"></p>') +
       '<div id="placement-error" class="field-error" role="alert" hidden></div><div class="footer-actions">' +
       action("place", "Place " + draft.kind, "check", "primary") + action("cancel-placement", "Cancel") + "</div>";
   }
@@ -887,6 +922,7 @@
         (choose || remove ? '<div class="anchor-port-actions">' + choose + remove + "</div>" : "") + "</div></details>";
     });
     return '<div class="inspector-card">' + entityHeading({ name: anchorLabel() }, "anchor", creating ? "Add anchor" : "Run anchor", "", "specialized") +
+      layerField(anchorDraft.layerId ?? M.DEFAULT_LAYER.id, 'id="anchor-layer"') +
       '</div><section class="inspector-block"><h3>Position (mm)</h3><div class="field-row three anchor-position">' +
       anchorDraft.position.map((coordinate, index) => field("XYZ"[index], boxNumber("anchor-coordinate",
         Number.isFinite(coordinate) ? coordinate : "", "mm", 'data-placement-axis="' + index + '"'))).join("") + "</div>" +
@@ -906,11 +942,12 @@
       '" data-action="select-part" data-id="' + html(item.part.id) + '">' +
       iconBox(item.part.kind === "pipe" ? "pipe" : item.entity.shape, entityTone(item.part.kind === "pipe" ? "pipes" : "fittings", item.entity)) +
       "<span><strong>" + html(item.label + " · " + item.entity.name) + "</strong><small>" +
-      html(item.part.kind === "pipe" ? M.mm(item.span) + " exposed" : plural(item.ports.length, "port")) + "</small></span></button>");
+      html((item.part.kind === "pipe" ? M.mm(item.span) + " exposed" : plural(item.ports.length, "port")) +
+      " · " + layerLabel(scene.layers.get(item.layerId))) + "</small></span></button>");
     for (const anchor of scene.anchors.values()) {
       rows.push('<button class="layout-row" data-action="select-anchor" data-id="' + html(anchor.definition.id) + '">' +
         iconBox("anchor", "specialized") + "<span><strong>" + html(anchor.label) + "</strong><small>" +
-        html(plural(anchor.ports.length, "start port")) + "</small></span></button>");
+        html(plural(anchor.ports.length, "start port") + " · " + layerLabel(scene.layers.get(anchor.layerId))) + "</small></span></button>");
     }
     return rows.length ? '<div class="layout-list">' + rows.join("") + "</div>" : '<p class="empty-text">Placed parts will appear here.</p>';
   }
@@ -925,6 +962,84 @@
       '<div class="help-box"><strong>' + (scene.items.size || scene.anchors.size ? "Select a component" : "Origin is ready") + '</strong><p class="note">' +
       (scene.items.size || scene.anchors.size ? "Select a port in the layout to start or continue a run." :
         "Choose a pipe or fitting to start a layout at X 0, Y 0, Z 0.") + "</p></div>";
+  }
+
+  function layerLabel(layer) {
+    return layer.name + (layer.visible ? "" : " (hidden)");
+  }
+
+  function layerChoices(selectedId, visibleOnly = false) {
+    return [...scene.layers.values()].filter(layer => layer.visible || !visibleOnly)
+      .map(layer => option(layer.id, layerLabel(layer), selectedId)).join("");
+  }
+
+  function layerField(selectedId, attributes) {
+    return field("Layer", "<select " + attributes + ">" + layerChoices(selectedId) + "</select>");
+  }
+
+  function placementLayer() {
+    if (scene.layers.get(placementLayerId)?.visible) return placementLayerId;
+    return [...scene.layers.values()].find(layer => layer.visible)?.id || M.DEFAULT_LAYER.id;
+  }
+
+  function renderLayers() {
+    const counts = new Map();
+    for (const entries of [scene.items, scene.anchors, scene.assigned]) {
+      for (const entry of entries.values()) counts.set(entry.layerId, 1 + (counts.get(entry.layerId) || 0));
+    }
+    $("#placement-layer").innerHTML = layerChoices(placementLayer(), true) || option("", "Show a layer to place parts");
+    $("#layer-list").innerHTML = [...scene.layers.values()].map(layer =>
+      '<div class="layer-row"><label class="layer-visibility"><input type="checkbox" data-layer-visible="' + html(layer.id) + '"' +
+      (layer.visible ? " checked" : "") + '><span><strong>' + html(layer.name) + "</strong><small>" +
+      html(plural(counts.get(layer.id) || 0, "item")) + "</small></span></label>" +
+      '<div class="layer-actions">' + action("rename-layer", "", "edit", "small",
+        'data-id="' + html(layer.id) + '" aria-label="Rename ' + html(layer.name) + '" title="Rename layer"') +
+      (layer.id === M.DEFAULT_LAYER.id ? "" : action("delete-layer", "", "trash", "small danger",
+        'data-id="' + html(layer.id) + '" aria-label="Delete ' + html(layer.name) + '" title="Move contents to the default layer and delete layer"')) +
+      "</div></div>").join("");
+    $("#layers-error").hidden = true;
+  }
+
+  function editLayers(edit, after) {
+    mutate(next => {
+      const definitions = next.layout.layers ||= [...scene.layers.values()].map(layer => ({ ...layer }));
+      edit(definitions, next.layout);
+    }, after);
+  }
+
+  function addLayer(form) {
+    const name = form.elements.namedItem("layer-name").value.trim();
+    const layer = { id: M.id(), name, visible: true };
+    try {
+      editLayers(layers => layers.push(layer), () => { placementLayerId = layer.id; });
+      form.reset();
+    } catch (error) {
+      const warning = $("#layers-error");
+      warning.hidden = false;
+      warning.textContent = errorText(error);
+    }
+  }
+
+  function renameLayer(id) {
+    const layer = scene.layers.get(id);
+    if (!layer) return;
+    showSmall("Rename layer", field("Name", textInput("layer-title", layer.name, 60, "required autofocus")),
+      "Save name", form => editLayers(layers => {
+        layers.find(entry => entry.id === id).name = form.elements.namedItem("layer-title").value.trim();
+      }));
+  }
+
+  function deleteLayer(id) {
+    const layer = scene.layers.get(id);
+    if (!layer || id === M.DEFAULT_LAYER.id) return;
+    const fallback = scene.layers.get(M.DEFAULT_LAYER.id);
+    editLayers((layers, layout) => {
+      layers.splice(layers.findIndex(entry => entry.id === id), 1);
+      for (const entries of [layout.parts, layout.anchors || [], layout.attachments]) {
+        for (const entry of entries) if (entry.layerId === id) entry.layerId = fallback.id;
+      }
+    });
+    toast("Deleted " + layer.name + ". Its contents moved to " + fallback.name + ".");
   }
 
   function render(preserveInspector = false) {
@@ -943,6 +1058,7 @@
     if (!preserveInspector) renderInspector();
     refreshPreview();
     if (finalDialog.open) renderFinal();
+    if (layersDialog.open) renderLayers();
   }
 
   function catalogTab(type, entry) {
@@ -1495,10 +1611,14 @@
       '<div class="metric"><strong>' + html(value) + "</strong><span>" + html(label) + "</span></div>").join("") + "</div>";
     const attachmentRows = compatible.map(({ port, choices }) => {
       const value = scene.assigned.get(port.key)?.entity.id || "";
+      const installed = project.layout.attachments.find(item => item.partId === port.item.part.id && item.portId === port.id);
       return '<label class="final-attachment"><span><strong>' + html(portName(port)) + "</strong><small>" +
         html(connectionName(port) + " · Ø" + M.mm(port.diameter)) + '</small></span><select data-attach-port="' + html(port.key) +
         '">' + option("", "No attachment", value) +
-        choices.map(entity => option(entity.id, entity.name + (port.suggestedAttachmentId === entity.id ? " (suggested)" : ""), value)).join("") + "</select></label>";
+        choices.map(entity => option(entity.id, entity.name + (port.suggestedAttachmentId === entity.id ? " (suggested)" : ""), value)).join("") + "</select></label>" +
+        (installed ? '<div class="final-attachment-layer">' + field("Attachment layer", '<select data-attachment-layer="' +
+          html(port.key) + '">' + option("", "Fitting’s layer", installed.layerId || "") +
+          layerChoices(installed.layerId) + "</select>") + "</div>" : "");
     }).join("");
     const pipes = stats.pipes.map(item => [item.label, item.entity.name, M.mm(item.span), M.mm(item.cut), M.mm(item.entity.stock)]);
     const fittings = [...stats.fittings.map(row => [row.entity.name, "Fitting", row.count]),
@@ -1545,10 +1665,21 @@
     if (!port) return;
     const entity = scene.maps.attachments.get(entityId);
     mutate(next => {
+      const existing = next.layout.attachments.find(item => M.key(item.partId, item.portId) === portKey);
       next.layout.attachments = next.layout.attachments.filter(item => M.key(item.partId, item.portId) !== portKey);
-      if (entity) next.layout.attachments.push({ partId: port.item.part.id, portId: port.id, entityId: entity.id });
+      if (entity) next.layout.attachments.push({ ...existing, partId: port.item.part.id, portId: port.id, entityId: entity.id });
     });
     const control = [...document.querySelectorAll("[data-attach-port]")].find(select => select.dataset.attachPort === portKey);
+    control?.focus({ preventScroll: true });
+  }
+
+  function setAttachmentLayer(portKey, layerId) {
+    mutate(next => {
+      const installed = next.layout.attachments.find(item => M.key(item.partId, item.portId) === portKey);
+      if (layerId) installed.layerId = layerId;
+      else delete installed.layerId;
+    });
+    const control = [...finalDialog.querySelectorAll("[data-attachment-layer]")].find(select => select.dataset.attachmentLayer === portKey);
     control?.focus({ preventScroll: true });
   }
 
@@ -1592,6 +1723,78 @@
       (handler ? '<button type="submit" class="button ' + (danger ? "danger" : "primary") + '">' + html(submitLabel) + "</button>" : "") +
       "</div></form>";
     if (!smallDialog.open) smallDialog.showModal();
+  }
+
+  function colourSwatch(colour) {
+    return '<span class="pipe-swatch"' + (colour ? ' style="--pipe-swatch:' + html(colour) + '"' : "") + ' aria-hidden="true"></span>';
+  }
+
+  function pipeColourPalette() {
+    const digits = [...M.COLOUR_DIGITS];
+    const colours = Array.from({ length: 6 }, () => []);
+    for (const [red, r] of digits.entries()) {
+      for (const [green, g] of digits.entries()) {
+        for (const [blue, b] of digits.entries()) {
+          const light = Math.max(red, green, blue);
+          const chroma = light - Math.min(red, green, blue);
+          const hue = !chroma ? red : light === red ? ((green - blue) / chroma + 6) % 6 :
+            light === green ? (blue - red) / chroma + 2 : (red - green) / chroma + 4;
+          colours[Math.floor(hue)].push({ hex: "#" + r + g + b, chroma, light, hue });
+        }
+      }
+    }
+    for (const sector of colours) sector.sort((a, b) => a.chroma - b.chroma || a.light - b.light || a.hue - b.hue);
+    const rays = [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]];
+    const cells = [{ q: 0, r: 0, hex: "" }];
+    for (let ring = 1; ring <= 8; ring++) {
+      for (const [sector, start] of rays.entries()) {
+        const end = rays[(sector + 1) % rays.length];
+        for (let offset = 0; offset < ring; offset++) {
+          const [q, r] = start.map((value, axis) => (ring - offset) * value + offset * end[axis]);
+          const { hex } = colours[sector][ring * (ring - 1) / 2 + offset];
+          cells.push({ q, r, hex });
+        }
+      }
+    }
+    return cells;
+  }
+
+  function showPipeColour() {
+    const part = scene.items.get(selected)?.part;
+    if (part?.kind !== "pipe") return;
+    const current = part.colour?.toLowerCase() || "";
+    const swatches = pipeColourPalette().map(({ q, r, hex }) => {
+      const name = hex ? hex.toUpperCase() : "Default pipe colour";
+      return '<button type="button" class="colour-cell" data-action="choose-pipe-colour" data-colour="' + hex +
+        '" data-colour-q="' + q + '" data-colour-r="' + r + '" aria-pressed="' + (hex === current) +
+        '" aria-label="' + name + '" title="' + name + '" tabindex="' + (hex === current ? 0 : -1) +
+        '" style="--swatch-x:' + (100 * (8.5 + q + r / 2) / 17) + '%;--swatch-y:' + (100 * (13 + 1.5 * r) / 26) + "%;" +
+        (hex ? "--cell-colour:" + hex : "") + '"></button>';
+    }).join("");
+    showSmall("Pipe colour", '<div id="pipe-colour-grid" class="pipe-colour-grid" role="group" aria-label="216 pipe colours">' +
+      swatches + '</div><div class="pipe-colour-control"><span id="colour-preview">' + colourSwatch(current) + "</span>" +
+      field("Hex colour", textInput("pipe-colour-value", current, 4, 'id="pipe-colour-value" placeholder="#36C" spellcheck="false"')) +
+      "</div>", "Apply colour", form => {
+      const colour = form.elements.namedItem("pipe-colour-value").value.trim().toLowerCase();
+      if (colour && !M.isPipeColour(colour)) throw new Error("Use #RGB with digits 0, 3, 6, 9, C or F.");
+      if (colour === current) return;
+      mutate(next => {
+        const edited = next.layout.parts.find(item => item.id === part.id);
+        if (colour) edited.colour = colour;
+        else delete edited.colour;
+      });
+    });
+  }
+
+  function syncPipeColour(value) {
+    const colour = value.trim().toLowerCase();
+    const valid = M.isPipeColour(colour);
+    $("#colour-preview").innerHTML = colourSwatch(valid ? colour : "");
+    for (const cell of $("#pipe-colour-grid").querySelectorAll(".colour-cell")) {
+      const active = cell.dataset.colour === colour;
+      cell.setAttribute("aria-pressed", String(active));
+      cell.tabIndex = active || (!valid && !cell.dataset.colour) ? 0 : -1;
+    }
   }
 
   function shortcutButton(entry) {
@@ -1699,7 +1902,7 @@
     saveShortcuts(binding ? entry.label + " uses " + Keys.format(binding) + "." : entry.label + " is unassigned.");
   }
 
-  function updateLengths(input) {
+  function updateLengths(input, commit) {
     const item = scene.items.get(selected);
     if (!item || item.part.kind !== "pipe") return;
     try {
@@ -1707,13 +1910,19 @@
       const value = input.value === "" ? NaN : Number(input.value);
       const next = M.clone(project);
       next.layout.parts.find(part => part.id === item.part.id).length = { mode, value };
-      replace(next, null, M.resolve(next), true);
-      const updated = scene.items.get(selected);
-      for (const field of document.querySelectorAll("[data-edit-length]")) field.value = updated[field.dataset.editLength];
-      $("#pipe-fitting-measurement").innerHTML = pipeFittingMeasurement(updated);
+      const candidate = M.resolve(next, scene.maps);
+      if (commit) replace(next, null, candidate, true);
+      const updated = candidate.items.get(selected);
+      for (const field of $("#inspector-body").querySelectorAll("[data-edit-length]")) {
+        if (commit || field !== input) field.value = updated[field.dataset.editLength];
+      }
+      $("#pipe-fitting-measurement").innerHTML = pipeFittingMeasurement(updated, candidate.links);
       $("#selection-error").hidden = true;
     } catch (error) {
-      input.value = item[input.dataset.editLength];
+      for (const field of $("#inspector-body").querySelectorAll("[data-edit-length]")) {
+        if (commit || field !== input) field.value = commit ? item[field.dataset.editLength] : "";
+      }
+      $("#pipe-fitting-measurement").innerHTML = pipeFittingMeasurement(item);
       const warning = $("#selection-error");
       warning.hidden = false;
       warning.textContent = errorText(error);
@@ -1892,6 +2101,14 @@
     if (menu.contains(button)) menu.open = false;
     switch (data.action) {
       case "start": startPlacement(data.kind, data.id); break;
+      case "layers": renderLayers(); layersDialog.showModal(); break;
+      case "rename-layer": renameLayer(data.id); break;
+      case "delete-layer": deleteLayer(data.id); break;
+      case "pipe-colour": showPipeColour(); break;
+      case "choose-pipe-colour":
+        $("#pipe-colour-value").value = data.colour;
+        syncPipeColour(data.colour);
+        break;
       case "palette":
         palette = data.tab;
         $("#palette-filter").value = "";
@@ -2004,7 +2221,10 @@
   });
 
   document.addEventListener("submit", event => {
-    if (event.target.id === "catalog-form") {
+    if (event.target.id === "add-layer-form") {
+      event.preventDefault();
+      addLayer(event.target);
+    } else if (event.target.id === "catalog-form") {
       event.preventDefault();
       saveCatalog();
     } else if (event.target.id === "small-form") {
@@ -2024,6 +2244,26 @@
   document.addEventListener("change", event => {
     const control = event.target;
     if (control.id === "draft-target") chooseTarget(control.value);
+    else if (control.id === "placement-layer" && control.value) {
+      placementLayerId = control.value;
+      if (draft) draft.layerId = placementLayerId;
+      if (positioningAnchor()) anchorDraft.layerId = placementLayerId;
+      render();
+      $("#placement-layer").focus();
+    } else if (control.matches("[data-layer-visible]")) {
+      const id = control.dataset.layerVisible;
+      editLayers(layers => { layers.find(layer => layer.id === id).visible = control.checked; });
+      $("#layer-list").querySelector('[data-layer-visible="' + id + '"]')?.focus({ preventScroll: true });
+    } else if (control.id === "draft-layer" && draft) {
+      draft.layerId = control.value;
+      refreshPreview();
+    } else if (control.id === "anchor-layer" && anchorDraft) {
+      anchorDraft.layerId = control.value;
+      refreshPreview();
+    } else if (control.matches("[data-part-layer]")) {
+      mutate(next => { next.layout.parts.find(part => part.id === selected).layerId = control.value; });
+      $("#inspector-body [data-part-layer]")?.focus({ preventScroll: true });
+    } else if (control.matches("[data-attachment-layer]")) setAttachmentLayer(control.dataset.attachmentLayer, control.value);
     else if (control.id === "draft-direction") setDirection(control.value);
     else if (control.id === "transform-scope" && transformDraft) {
       transformDraft.scope = control.value;
@@ -2033,11 +2273,7 @@
       draft.inlet = control.value;
       render();
     } else if (control.matches("select[data-roll-context]")) setFittingRoll(control.dataset.rollContext, Number(control.value));
-    else if (control.id === "draft-length-mode" && draft) {
-      if (draftResult) draft.value = String(control.value === "cut" ? draftResult.item.cut : draftResult.item.span);
-      draft.lengthMode = control.value;
-      render();
-    } else if (control.matches("[data-edit-length]")) updateLengths(control);
+    else if (control.matches("[data-edit-length]")) updateLengths(control, true);
     else if (control.matches("[data-attach-port]")) {
       try { setAttachment(control.dataset.attachPort, control.value); }
       catch (error) { renderFinal(); toast(errorText(error), "error"); }
@@ -2054,16 +2290,36 @@
     if (event.target.matches("[data-depth-value]")) refreshDepthPreview(event.target.closest("[data-port]"));
   });
   $("#inspector-body").addEventListener("input", event => {
-    if (event.target.id === "draft-value" && draft) {
+    if (event.target.matches("[data-draft-length]") && draft) {
+      draft.lengthMode = event.target.dataset.draftLength;
       draft.value = event.target.value;
       refreshPreview();
     }
+    if (event.target.matches("[data-edit-length]")) updateLengths(event.target, false);
     if (event.target.matches("input[data-placement-axis], input[data-anchor-field]")) {
       const control = event.target;
       if (transformDraft) {
         transformDraft.position[Number(control.dataset.placementAxis)] = control.value === "" ? NaN : Number(control.value);
         refreshPreview();
       } else updateAnchorInput(control);
+    }
+  });
+  smallDialog.addEventListener("input", event => {
+    if (event.target.id === "pipe-colour-value") syncPipeColour(event.target.value);
+  });
+  smallDialog.addEventListener("keydown", event => {
+    if (!event.target.matches(".colour-cell")) return;
+    const offsets = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+    const offset = offsets[event.key];
+    if (!offset) return;
+    event.preventDefault();
+    const q = Number(event.target.dataset.colourQ) + offset[0];
+    const r = Number(event.target.dataset.colourR) + offset[1];
+    const neighbour = $("#pipe-colour-grid").querySelector('[data-colour-q="' + q + '"][data-colour-r="' + r + '"]');
+    if (neighbour) {
+      event.target.tabIndex = -1;
+      neighbour.tabIndex = 0;
+      neighbour.focus();
     }
   });
   $("#inspector-body").addEventListener("toggle", event => {
@@ -2108,9 +2364,9 @@
     if (document.querySelector("dialog[open]")) return;
     const target = event.target instanceof Element ? event.target : null;
     const typing = target?.closest("input, textarea, select, [contenteditable]");
-    if (typing && event.key === "Enter" && target.matches("[data-edit-length], #draft-value")) {
+    if (typing && event.key === "Enter" && target.matches("[data-edit-length], [data-draft-length]")) {
       event.preventDefault();
-      if (target.id === "draft-value") place();
+      if (target.matches("[data-draft-length]")) place();
       else target.blur();
       return;
     }

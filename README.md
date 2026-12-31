@@ -21,6 +21,7 @@ Open `index.html` from this folder in a browser, or run `node preview.cjs` and o
    The pipe inspector shows its exposed length and the distance between the
    connected fitting centres. Each centre requires a unique intersection of
    the fitting's port axes.
+   A fitting's open output ports show their world X, Y, and Z in millimeters.
 
 Drag to orbit, right-drag or Shift-drag to pan, and scroll or pinch to zoom.
 Use the camera presets for isometric, top, front, and side views.
@@ -37,6 +38,20 @@ Fitting placement shows each distinct inlet and roll choice once. The
 comparison uses the rendered geometry and the port definitions. For an
 installed fitting, moving an existing connection counts as a distinct
 orientation.
+
+## Layers and pipe colours
+
+Open **Layers** beside the inspector's layout list to add, rename, show, hide,
+or delete layers. Pick a placement layer or assign one directly in a part's
+inspector. End attachments follow their fitting's layer unless you assign a
+layer in **Finalize**. Deleting a layer moves its contents to the default
+layer. Visibility controls the 3D editor, and the cut list counts the whole
+layout.
+
+Select a placed pipe and choose **Colour** to open the 216-swatch hexagon.
+You can also enter three-digit hex using 0, 3, 6, 9, C or F per channel.
+Select the centre swatch for the default colour. Project backups retain
+layers, visibility, and pipe colours.
 
 ## Move and rotate placed parts
 

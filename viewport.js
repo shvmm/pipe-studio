@@ -128,6 +128,7 @@
   }
 
   function tubeFaces(tube, camera, output, variant) {
+    const colour = tube.colour && [...tube.colour.slice(1)].map(digit => parseInt(digit, 16) * 17);
     const start = tube.points?.[0] || tube.point;
     const sides = tube.radius * camera.scaleAt(camera.depth(start)) > 2 ? 12 : 8;
     if (!tube.points) {
@@ -163,7 +164,7 @@
     const face = (points, normal, towardEye, style = tube.style, inner = null) => {
       if (dot(normal, towardEye) < -0.015) return;
       output.push({
-        points, inner, variant, style,
+        points, inner, variant, style, colour,
         depth: points.reduce((sum, point) => sum + point[2], 0) / points.length,
         light: dot(normal, LIGHT),
       });
@@ -438,7 +439,7 @@
     drawFaces(ctx, faces) {
       const solids = this.theme.solids;
       for (const face of faces) {
-        const base = solids[face.variant] || solids[face.style] || solids.pipe;
+        const base = face.colour || solids[face.variant] || solids[face.style] || solids.pipe;
         if (face.center) {
           const [x, y] = face.center;
           const radius = Math.max(0.2, face.radius);

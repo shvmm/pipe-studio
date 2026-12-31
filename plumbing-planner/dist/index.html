@@ -104,7 +104,10 @@
     <aside class="inspector panel" aria-label="Inspector">
       <div class="panel-heading">
         <div><h2>Inspector</h2><p id="inspector-subtitle">Dimensions and connections</p></div>
-        <button class="icon-button panel-icon" data-action="toggle-layout" title="Show placed parts" aria-label="Show placed parts" aria-pressed="false"><span data-icon="list"></span></button>
+        <div class="inspector-actions">
+          <button class="button small layer-tool" data-action="layers" title="Manage layers" aria-label="Manage layers" aria-haspopup="dialog"><span data-icon="layers"></span><span class="layer-tool-label">Layers</span></button>
+          <button class="icon-button panel-icon" data-action="toggle-layout" title="Show placed parts" aria-label="Show placed parts" aria-pressed="false"><span data-icon="list"></span></button>
+        </div>
       </div>
       <div class="inspector-scroll" id="inspector-body"></div>
     </aside>
@@ -118,6 +121,22 @@
     <span class="grid-status" id="grid-status"><span data-icon="grid"></span><span id="grid-readout" role="status">Grid</span></span>
     <span class="unit-status"><span data-icon="ruler"></span>Millimeters</span>
   </footer>
+
+  <dialog id="layers-dialog" class="dialog layers-dialog" aria-labelledby="layers-title">
+    <header class="dialog-head">
+      <h2 id="layers-title">Layers</h2>
+      <button class="icon-button" data-action="close-dialog" aria-label="Close layers"><span data-icon="close"></span></button>
+    </header>
+    <div class="layer-body">
+      <label class="field"><span>Placement layer</span><select id="placement-layer"></select></label>
+      <div id="layer-list" class="layer-list"></div>
+      <form id="add-layer-form" class="layer-add-form" novalidate>
+        <label class="field"><span>New layer name</span><input name="layer-name" maxlength="60" required></label>
+        <button class="button primary small" type="submit"><span data-icon="plus"></span>Add layer</button>
+      </form>
+      <div id="layers-error" class="field-error" role="alert" hidden></div>
+    </div>
+  </dialog>
 
   <dialog id="catalog-dialog" class="dialog catalog-dialog" aria-labelledby="catalog-title">
     <header class="dialog-head">

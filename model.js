@@ -49,6 +49,9 @@
   const PORT_SEPARATOR = "/";
   const EPSILON = 1e-6;
   const IDENTITY_ROTATION = Object.freeze([0, 0, 0, 1]);
+  const DEFAULT_LAYER = Object.freeze({ id: "default", name: "Default", visible: true });
+  const COLOUR_DIGITS = "0369cf";
+  const isPipeColour = colour => typeof colour === "string" && /^#[0369cf]{3}$/i.test(colour);
   const id = () => globalThis.crypto?.randomUUID?.() || Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12);
   const clone = value => JSON.parse(JSON.stringify(value));
   const key = (partId, portId) => partId + PORT_SEPARATOR + portId;
@@ -521,9 +524,26 @@
 
   function resolve(project, maps = validateSchema(project?.schema), migrateLengths = false) {
     must(project?.type === PROJECT && project.version === VERSION && isText(project.name, 90), "This is not a supported layout project.");
-    const { anchors = [], parts, attachments } = project.layout || {};
+    const { anchors = [], parts, attachments, layers: definitions = [DEFAULT_LAYER] } = project.layout || {};
     must(Array.isArray(parts) && parts.length <= 2000 && Array.isArray(attachments) && attachments.length <= 2000 &&
       Array.isArray(anchors) && anchors.length <= 2000, "Invalid project layout.");
+    const layers = new Map();
+    const layerNames = new Set();
+    must(Array.isArray(definitions) && definitions.length <= 2000, "Invalid layout layers.");
+    for (const layer of definitions) {
+      must(layer && isId(layer.id) && isText(layer.name, 60) && typeof layer.visible === "boolean",
+        "Each layer needs a name and a visibility setting.");
+      const name = catalogNameKey(layer.name);
+      must(!layers.has(layer.id) && !layerNames.has(name), "Duplicate layer name: " + layer.name + ".");
+      layers.set(layer.id, layer);
+      layerNames.add(name);
+    }
+    must(layers.has(DEFAULT_LAYER.id), "The layout needs a default layer.");
+    const resolveLayer = (definition, label, fallback = DEFAULT_LAYER.id) => {
+      const layerId = has(definition, "layerId") ? definition.layerId : fallback;
+      must(layers.has(layerId), label + " refers to an unavailable layer.");
+      return layerId;
+    };
     const items = new Map();
     const ports = new Map();
     const startAnchors = new Map();
@@ -534,6 +554,7 @@
     let originAvailable = true;
     for (const [index, definition] of anchors.entries()) {
       const anchor = resolveAnchor(definition, "Anchor " + (index + 1));
+      anchor.layerId = resolveLayer(definition, anchor.label);
       must(!startAnchors.has(definition.id), "A start anchor has a duplicate ID.");
       startAnchors.set(definition.id, anchor);
       for (const port of anchor.ports) ports.set(port.key, port);
@@ -544,7 +565,9 @@
       const entity = maps[part.kind === "pipe" ? "pipes" : "fittings"].get(part.entityId);
       must(entity, label + " refers to a catalog entry that is missing.");
       must(has(DIRECTION, part.direction) && Number.isInteger(part.roll) && part.roll >= 0 && part.roll < 8, label + " has an invalid orientation.");
-      const item = { part, entity, label, ports: localPorts(part, entity, maps) };
+      must(!has(part, "colour") || (part.kind === "pipe" && isPipeColour(part.colour)),
+        label + " needs a pipe colour with R, G and B values from 0, 3, 6, 9, c or f.");
+      const item = { part, entity, label, layerId: resolveLayer(part, label), ports: localPorts(part, entity, maps) };
       items.set(part.id, item);
       for (const port of item.ports) {
         port.key = key(part.id, port.id);
@@ -590,7 +613,7 @@
       must(port && entity && !links.has(port.key) && !assigned.has(port.key), "An attachment refers to a missing or occupied port or catalog entry.");
       const diameter = maps.pipes.get(entity.pipeId).diameter;
       must(compatible(port, { diameter, connection: entity.connection }), entity.name + " is incompatible with " + port.item.label + " · " + port.name + ".");
-      assigned.set(port.key, { port, entity, diameter });
+      assigned.set(port.key, { port, entity, diameter, layerId: resolveLayer(attachment, entity.name, port.item.layerId) });
     }
 
     for (const item of items.values()) {
@@ -640,7 +663,16 @@
     const open = [...ports.values()].filter(port => port.item && !links.has(port.key) && !assigned.has(port.key));
     const starts = [...ports.values()].filter(port => port.anchor && !links.has(port.key));
     const targets = [...(originAvailable ? [ORIGIN] : []), ...starts, ...open];
-    return { items, ports, links, assigned, open, targets, anchors: startAnchors, originAvailable, maps };
+    return { items, ports, links, assigned, open, targets, anchors: startAnchors, originAvailable, maps, layers };
+  }
+
+  function visibleScene(scene) {
+    if ([...scene.layers.values()].every(layer => layer.visible)) return scene;
+    const visible = entry => scene.layers.get(entry.layerId).visible;
+    const filter = map => new Map([...map].filter(([, entry]) => visible(entry)));
+    const portVisible = port => port === ORIGIN || visible(port.item || port.anchor);
+    return { ...scene, items: filter(scene.items), anchors: filter(scene.anchors), assigned: filter(scene.assigned),
+      open: scene.open.filter(portVisible), targets: scene.targets.filter(portVisible) };
   }
 
   function pipeFittingDistance(pipe, links) {
@@ -732,7 +764,7 @@
 
   function tubesForItem(item) {
     if (item.part.kind === "pipe") {
-      return [{ points: item.ports.map(port => port.point), radius: item.entity.diameter / 2, style: "pipe", hollow: true }];
+      return [{ points: item.ports.map(port => port.point), radius: item.entity.diameter / 2, style: "pipe", hollow: true, colour: item.part.colour }];
     }
     const { ports, center, entity } = item;
     const maxSize = Math.max(...ports.map(port => port.diameter));
@@ -927,7 +959,7 @@
   globalThis.Pipework = {
     math, DIRECTIONS, DIRECTION, ORIGIN_DIRECTION, CONNECTIONS, SHAPES, ATTACHMENT_SHAPES, ORIGIN, TYPES, PROJECT, SCHEMA,
     CATALOG_FIELDS, PORT_FIELDS, PORT_OFFSETS, catalogEntity, catalogPortValue, catalogNameKey, availableCatalogName,
-    IDENTITY_ROTATION, rotateStep, transformProject,
+    IDENTITY_ROTATION, rotateStep, transformProject, DEFAULT_LAYER, COLOUR_DIGITS, isPipeColour, visibleScene,
     id, clone, key, anchorKey, mountKey, number, mm, roundMm, positionMm, templatePorts, starterSchema, blankProject, exampleProject, compatible, resolveAnchor,
     readSchema, readProject, portPositionMm, portDepthMm, validateSchema, resolve, report, references, branchIds, pipeFittingDistance,
     tubesForItem, tubesForAttachment, fittingOrientations, fittingPortGroups, bounds, pipeClearances,
