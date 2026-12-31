@@ -9,6 +9,7 @@
   const KEY_STORAGE = "pipework-studio-shortcuts-v1";
   const FINE_STEP_MM = 1;
   const COARSE_STEP_MM = 10;
+  const SOURCE_HOLD_MS = 400;
   const VIEW_LABELS = { iso: "Isometric", top: "Top view", front: "Front view", side: "Side view", orbit: "Orbit view" };
   const ENTITY_LABELS = { pipes: "pipe", fittings: "fitting", attachments: "attachment" };
   const ICONS = {
@@ -124,6 +125,8 @@
   const redoHistory = [];
   const catalog = { tab: "pipes", type: "pipes", id: null, fresh: null, edited: null, separateSizes: false, portGroups: null, error: "" };
   const catalogDialog = $("#catalog-dialog");
+  const catalogEditor = $("#catalog-editor");
+  let catalogSourceHold = null;
   const layersDialog = $("#layers-dialog");
   const shortcutsDialog = $("#shortcuts-dialog");
   const smallDialog = $("#small-dialog");
@@ -1256,11 +1259,16 @@
   function catalogSource(label, property, content, custom, portIds = []) {
     if (custom === null) return content;
     const mode = custom ? "custom" : "reference";
+    const next = custom ? "reference" : "custom";
+    const currentLabel = custom ? "Custom" : "Reference";
+    const nextLabel = custom ? "Reference" : "Custom";
     return '<div class="catalog-source-field"><fieldset' + (custom ? "" : " disabled") + '>' +
-      content + '</fieldset><select class="catalog-source-select" aria-label="' + html(label + " source") +
-      '" data-source-field="' + property + '" data-source-mode="' + mode + '" data-source-ports="' +
-      html(portIds.join(" ")) + '">' +
-      options([["reference", "Reference"], ["custom", "Custom"]], mode) + "</select></div>";
+      content + '</fieldset><button type="button" class="catalog-source-toggle" data-action="catalog-source" aria-label="' +
+      html("Use custom value for " + label) + '" aria-pressed="' + custom + '" aria-describedby="catalog-source-help"' +
+      ' title="Hold to switch to ' + nextLabel + '" data-source-field="' + property + '" data-source-mode="' + mode +
+      '" data-source-ports="' + html(portIds.join(" ")) + '"><span class="catalog-source-face" data-mode="' + mode +
+      '" aria-hidden="true">' + currentLabel + '</span><span class="catalog-source-face catalog-source-next" data-mode="' + next +
+      '" aria-hidden="true">' + nextLabel + "</span></button></div>";
   }
 
   function portPatch(definition, id) {
@@ -1383,7 +1391,7 @@
   }
 
   function renderCatalogForm(entry, openPorts) {
-    const editor = $("#catalog-editor");
+    const editor = catalogEditor;
     const previousScroll = openPorts ? editor.querySelector(".catalog-form-scroll")?.scrollTop || 0 : 0;
     const remarksOpen = openPorts && editor.querySelector(".catalog-remarks")?.open;
     const referencesOpen = openPorts && editor.querySelector(".catalog-references")?.open;
@@ -1440,7 +1448,8 @@
         icon("warning") + "<strong>In use</strong><small>" + html(plural(uses.length, "reference")) + "</small>" + icon("chevron") +
         '</summary><ul class="issue-list">' + uses.map(use => "<li>" + html(use) + "</li>").join("") + "</ul></details>" : "") +
       (!fresh && parent ? '<p class="note">Parent · ' + html(parent.name) + "</p>" : "") +
-      field("Name", textInput("name", entry.name, 72, "required")) + fields +
+      field("Name", textInput("name", entry.name, 72, "required")) +
+      (parent ? '<p id="catalog-source-help" class="note">Hold a source button to switch modes, or press Enter or Space when it has focus.</p>' : "") + fields +
       '<details class="catalog-disclosure catalog-remarks"' + (remarksOpen ? " open" : "") + '><summary>' + icon("edit") +
       "<strong>Description / remarks</strong>" + icon("chevron") + '</summary><div class="port-fields">' +
       source("Description / remarks", "description", '<textarea class="remarks-input" name="description" aria-label="Description / remarks" maxlength="1000" placeholder="Material, standard, supplier, or other notes">' +
@@ -1521,14 +1530,35 @@
   }
 
   function openedCatalogPorts() {
-    return [...$("#catalog-editor").querySelectorAll(".catalog-port[open]")].map(port => port.dataset.port);
+    return [...catalogEditor.querySelectorAll(".catalog-port[open]")].map(port => port.dataset.port);
+  }
+
+  function cancelCatalogSourceHold() {
+    if (!catalogSourceHold) return;
+    clearTimeout(catalogSourceHold.timer);
+    catalogSourceHold.button.removeAttribute("data-holding");
+    catalogSourceHold = null;
+  }
+
+  function beginCatalogSourceHold(event) {
+    const button = event.target.closest("button[data-source-field]");
+    if (!button || event.button !== 0 || !event.isPrimary) return;
+    cancelCatalogSourceHold();
+    button.setPointerCapture(event.pointerId);
+    button.style.setProperty("--source-hold-duration", SOURCE_HOLD_MS + "ms");
+    button.setAttribute("data-holding", "");
+    const timer = setTimeout(() => {
+      cancelCatalogSourceHold();
+      if (button.isConnected && catalogDialog.open) changeCatalogSource(button);
+    }, SOURCE_HOLD_MS);
+    catalogSourceHold = { button, pointerId: event.pointerId, timer };
   }
 
   function changeCatalogSource(control) {
     const opened = openedCatalogPorts();
     const field = control.dataset.sourceField;
     const ids = control.dataset.sourcePorts.split(" ").filter(Boolean);
-    const custom = control.value === "custom";
+    const custom = control.dataset.sourceMode === "reference";
     try {
       const entry = readCatalogForm();
       const definition = catalogStorage(entry);
@@ -1566,7 +1596,6 @@
       controls.find(next => next.dataset.sourceField === field &&
         (!ids.length ? !next.dataset.sourcePorts : next.dataset.sourcePorts.split(" ").includes(ids[0])))?.focus({ preventScroll: true });
     } catch (error) {
-      control.value = control.dataset.sourceMode;
       showCatalogError(error);
     }
   }
@@ -2265,6 +2294,9 @@
         break;
       }
       case "catalog-cancel": clearCatalogDraft(catalog.id); break;
+      case "catalog-source":
+        if (event.detail === 0) changeCatalogSource(button);
+        break;
       case "catalog-new": newCatalogEntry("new", data.type || (catalog.tab === "pipes" ? "pipes" : "fittings")); break;
       case "catalog-duplicate": newCatalogEntry("duplicate"); break;
       case "catalog-variant": newCatalogEntry("variant"); break;
@@ -2345,7 +2377,6 @@
       render();
     } else if (control.matches("select[data-roll-context]")) setFittingRoll(control.dataset.rollContext, Number(control.value));
     else if (control.matches("[data-edit-length]")) updateLengths(control, true);
-    else if (control.matches("[data-source-field]")) changeCatalogSource(control);
     else if (control.matches("[data-depth-unit]")) changeDepthUnit(control);
     else if (control.matches("[data-reload-port], [data-size-group]") ||
       (control.matches("[data-position-unit]") && catalogDefinition()?.parentId)) updateCatalogPortField(control);
@@ -2354,7 +2385,21 @@
   $("#project-file").addEventListener("change", event => { importFile(event, "project"); });
   $("#schema-file").addEventListener("change", event => { importFile(event, "schema"); });
   $("#palette-filter").addEventListener("input", renderPalette);
-  $("#catalog-editor").addEventListener("input", event => {
+  catalogEditor.addEventListener("pointerdown", beginCatalogSourceHold);
+  catalogEditor.addEventListener("pointermove", event => {
+    if (event.pointerId !== catalogSourceHold?.pointerId) return;
+    const { left, right, top, bottom } = catalogSourceHold.button.getBoundingClientRect();
+    if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) cancelCatalogSourceHold();
+  });
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+    catalogEditor.addEventListener(type, event => {
+      if (event.pointerId === catalogSourceHold?.pointerId) cancelCatalogSourceHold();
+    });
+  }
+  catalogEditor.addEventListener("contextmenu", event => {
+    if (event.target.closest("button[data-source-field]")) event.preventDefault();
+  });
+  catalogEditor.addEventListener("input", event => {
     if (event.target.matches("[data-depth-value]")) refreshDepthPreview(event.target.closest("[data-port]"));
   });
   $("#inspector-body").addEventListener("input", event => {
@@ -2471,8 +2516,10 @@
   window.addEventListener("blur", () => {
     tappedShift = false;
     heldKeys.clear();
+    cancelCatalogSourceHold();
   });
 
+  catalogDialog.addEventListener("close", cancelCatalogSourceHold);
   smallDialog.addEventListener("close", () => { smallSubmit = null; });
   shortcutsDialog.addEventListener("close", () => { assigningKey = null; });
   updateShortcutHints();

@@ -108,10 +108,12 @@ to cycle to the next distinct roll or **Shift+R** to cycle back. **Q** and
   fundamental fitting to size matching ports together. Use **Size ports
   separately** or **Create size variant** for independent sizes. In a duplicate
   or variant, **Reference** follows the parent and **Custom** saves a value for
-  that entry. Every entry has its own unique name across the catalog. Names
+  that entry. Hold the source button beside a field to switch modes, or focus
+  the button and press Enter or Space. Every entry has its own unique name
+  across the catalog. Names
   from older backups are saved as explicit names, with a number added to
   resolve any collisions. A referenced port list
-  follows the parent's ports. Choose **Custom** on the port list to add or remove
+  follows the parent's ports. Switch the port list to **Custom** to add or remove
   ports. Copies from earlier files retain their saved values as custom fields.
 - **Threaded fittings** lists fittings and attachments with a male or female
   thread. The parts picker uses the same sections as the catalog.
