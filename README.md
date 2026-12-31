@@ -97,9 +97,10 @@ Open **Keyboard shortcuts** below the parts palette. Select a key to change
 it. The browser saves your assignments. While positioning an anchor or
 transforming a part, A, Q, and W increase X, Y, and Z. D, E, and S decrease
 them. Tap Shift on its own to switch between 1 mm and 10 mm steps. The
-inspector shows the active step. Keep focus
-outside the input fields to use the movement keys. Fitting roll has its own
-assignments and also starts with Q and E.
+inspector shows the active step. Keep focus outside the input fields to use
+the movement keys. While placing a fitting, press **R** to cycle to the next
+distinct roll or **Shift+R** to cycle back. **Q** and **E** remain the general
+fitting roll shortcuts.
 
 ## Catalog and files
 
