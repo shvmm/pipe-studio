@@ -118,7 +118,7 @@
   let bindings = Keys.settings(savedKeys);
   const undoHistory = [];
   const redoHistory = [];
-  const catalog = { type: "pipes", id: null, fresh: null, edited: null, portGroups: null, error: "" };
+  const catalog = { type: "pipes", id: null, fresh: null, edited: null, separateSizes: false, portGroups: null, error: "" };
   const catalogDialog = $("#catalog-dialog");
   const finalDialog = $("#final-dialog");
   const shortcutsDialog = $("#shortcuts-dialog");
@@ -710,7 +710,7 @@
   function renderPalette() {
     for (const button of $("#palette-tabs").querySelectorAll("button")) button.setAttribute("aria-pressed", button.dataset.tab === palette);
     const filter = $("#palette-filter").value.trim().toLocaleLowerCase();
-    const matches = project.schema[palette].filter(item => [item.name, item.description, item.shape].some(text => text?.toLocaleLowerCase().includes(filter)));
+    const matches = [...scene.maps[palette].values()].filter(item => [item.name, item.description, item.shape].some(text => text?.toLocaleLowerCase().includes(filter)));
     const section = (label, list) => list.length ? '<section class="parts-group"><h3 class="section-label">' + label + "</h3>" +
       list.map(item => paletteCard(palette, item, 'data-action="start" data-kind="' + (palette === "pipes" ? "pipe" : "fitting") + '" data-id="' + html(item.id) + '"',
         draft?.entityId === item.id && draft?.kind === (palette === "pipes" ? "pipe" : "fitting"))).join("") + "</section>" : "";
@@ -929,14 +929,23 @@
     catalog.id = entityId || scene.maps[type].get(catalog.id)?.id || project.schema[type][0]?.id || null;
     catalog.fresh = null;
     catalog.edited = null;
+    catalog.separateSizes = false;
     catalog.error = "";
     setCatalogListOpen(false);
     if (!catalogDialog.open) catalogDialog.showModal();
     renderCatalog(true);
   }
 
-  function catalogEntry() {
-    return catalog.fresh || catalog.edited || scene.maps[catalog.type].get(catalog.id) || null;
+  function catalogDefinition() {
+    return catalog.fresh || catalog.edited || project.schema[catalog.type].find(entry => entry.id === catalog.id) || null;
+  }
+
+  function catalogParent(definition) {
+    return scene.maps[catalog.type].get(definition?.parentId);
+  }
+
+  function catalogEntry(definition = catalogDefinition()) {
+    return definition && M.catalogEntity(catalog.type, definition, catalogParent(definition), scene.maps.pipes);
   }
 
   function setCatalogListOpen(open) {
@@ -951,7 +960,7 @@
     for (const button of $("#catalog-tabs").querySelectorAll("button")) button.setAttribute("aria-pressed", button.dataset.tab === type);
     $("#catalog-new").innerHTML = icon("plus") + "Add " + ENTITY_LABELS[type];
     $("#catalog-list-label").textContent = entry && !fresh ? entry.name : "Choose entry";
-    list.innerHTML = project.schema[type].map(entity =>
+    list.innerHTML = [...scene.maps[type].values()].map(entity =>
       paletteCard(type, entity, 'data-action="catalog-select" data-id="' + html(entity.id) + '"', !fresh && id === entity.id)).join("") ||
       '<p class="empty-text">No entries yet.</p>';
     list.scrollTop = top;
@@ -966,13 +975,14 @@
   }
 
   function pipeOptions(selectedId) {
-    return project.schema.pipes.length ? project.schema.pipes.map(pipe =>
+    const pipes = [...scene.maps.pipes.values()];
+    return pipes.length ? pipes.map(pipe =>
       option(pipe.id, pipe.name + " · " + M.mm(pipe.stock) + " stock", selectedId)).join("") : option("", "Add a pipe size first");
   }
 
   function attachmentOptions(port) {
     const diameter = scene.maps.pipes.get(port.pipeId)?.diameter;
-    return project.schema.attachments.filter(entity => {
+    return [...scene.maps.attachments.values()].filter(entity => {
       const matching = M.compatible({ diameter, connection: port.connection }, {
         diameter: scene.maps.pipes.get(entity.pipeId)?.diameter, connection: entity.connection,
       });
@@ -980,35 +990,60 @@
     }).map(item => option(item.id, item.name, port.suggestedAttachmentId)).join("");
   }
 
-  function catalogPort(port, entry, open) {
+  function catalogSource(label, property, content, custom, portIds = []) {
+    if (custom === null) return content;
+    const mode = custom ? "custom" : "reference";
+    return '<div class="catalog-source-field"><fieldset' + (custom ? "" : " disabled") + '>' +
+      content + '</fieldset><select class="catalog-source-select" aria-label="' + html(label + " source") +
+      '" data-source-field="' + property + '" data-source-mode="' + mode + '" data-source-ports="' +
+      html(portIds.join(" ")) + '">' +
+      options([["reference", "Reference"], ["custom", "Custom"]], mode) + "</select></div>";
+  }
+
+  function portPatch(definition, id) {
+    return definition.portOverrides?.find(patch => patch.id === id);
+  }
+
+  function catalogPort(port, entry, definition, parent, open) {
     const prefix = "port-" + port.id + "-";
     const pipe = scene.maps.pipes.get(port.pipeId);
     const socket = port.connection === "socket";
     const offsets = M.portPositionMm(port, pipe?.diameter || 1);
     const depthInMm = M.portDepthMm(port, pipe?.diameter || 1);
     const existingPort = scene.maps.fittings.get(entry.id)?.ports.some(saved => saved.id === port.id);
-    const canSize = catalog.fresh || !existingPort;
-    const input = (label, name, value, limit) => field(label, textInput(prefix + name, value, limit));
+    const canSize = catalog.fresh || parent || !existingPort;
+    const inherits = parent?.ports.some(candidate => candidate.id === port.id);
+    const patch = portPatch(definition, port.id) || {};
+    const source = (label, property, control) => catalogSource(label, property, control,
+      inherits ? Object.hasOwn(patch, property) : null, [port.id]);
     const select = (label, name, choices, extra = "") => field(label, '<select name="' + prefix + name + '" ' + extra + ">" + choices + "</select>");
-    const count = entry.ports.length;
+    const removable = entry.ports.length > 1 && (!parent || Object.hasOwn(definition, "portOrder"));
+    const position = source("Port offset scaling", "positionUnit", select("Port offset scaling", "pos-unit",
+      options([["mm", "Fixed"], ["diameters", "Scale with pipe size"]], port.position.unit), 'data-position-unit')) +
+      '<div class="field-row three">' + offsets.map((coordinate, index) =>
+        source("XYZ"[index] + " offset", M.PORT_OFFSETS[index],
+          field("XYZ"[index] + " offset", boxNumber(prefix + "pos" + index, coordinate)))).join("") + "</div>";
+    const insertion = '<div class="field-row">' +
+      source("Insertion depth unit", "depthUnit", select("Insertion depth unit", "depth-unit",
+        options([["mm", "Millimeters"], ["percent", "% of diameter"]], port.depth.unit), 'data-depth-unit="' + port.depth.unit + '"')) +
+      source("Insertion depth", "depthValue", field("Insertion depth", '<input type="number" name="' + prefix + 'depth" data-depth-value inputmode="' +
+        (port.depth.unit === "mm" ? "numeric" : "decimal") + '" step="' + (port.depth.unit === "mm" ? "1" : "any") +
+        '" min="0" value="' + html(port.depth.value) + '">')) + '</div><p class="note depth-preview" data-depth-preview>Effective insertion ' +
+      html(M.mm(depthInMm)) + ".</p>";
     return '<details class="catalog-port catalog-disclosure" name="fitting-ports" data-port="' + html(port.id) + '"' + (open ? " open" : "") + '><summary>' +
       icon("port") + "<strong>" + html(port.name) + "</strong><small>" + html(M.CONNECTIONS[port.connection] + (pipe ? " · Ø" + M.number(pipe.diameter) : "")) +
       "</small>" + icon("chevron") + "</summary>" +
-      '<div class="port-fields"><div class="field-row">' + input("Port name", "name", port.name, 42) +
-      select("Pipe size", "pipe", pipeOptions(port.pipeId), canSize ? 'data-reload-port="true"' : "disabled") + "</div>" +
-      '<div class="field-row">' + select("Connection", "connection", options(Object.entries(M.CONNECTIONS), port.connection), 'data-reload-port="true"') +
-      select("Outward direction", "direction", directionOptions(port.direction)) + "</div>" +
-      '<div class="field-row">' + select("Port offset scaling", "pos-unit", options([["mm", "Fixed"], ["diameters", "Scale with pipe size"]], port.position.unit)) +
-      select("Suggested attachment", "attachment", option("", "None", port.suggestedAttachmentId || "") + attachmentOptions(port)) + "</div>" +
-      '<div class="field-row three">' + offsets.map((coordinate, index) =>
-        field("XYZ"[index] + " offset", boxNumber(prefix + "pos" + index, coordinate))).join("") + "</div>" +
-      (socket ? '<div class="field-row">' +
-        select("Insertion depth unit", "depth-unit", options([["mm", "Millimeters"], ["percent", "% of diameter"]], port.depth.unit), 'data-depth-unit="' + port.depth.unit + '"') +
-        field("Insertion depth", '<input type="number" name="' + prefix + 'depth" data-depth-value inputmode="' +
-          (port.depth.unit === "mm" ? "numeric" : "decimal") + '" step="' + (port.depth.unit === "mm" ? "1" : "any") +
-          '" min="0" value="' + html(port.depth.value) + '">') + '</div><p class="note depth-preview" data-depth-preview>Effective insertion ' +
-        html(M.mm(depthInMm)) + ".</p>" : "") +
-      (count > 1 ? action("delete-port", "Remove port", "trash", "small danger", 'data-port="' + html(port.id) + '"') : "") +
+      '<div class="port-fields"><div class="field-row">' +
+      source("Port name", "name", field("Port name", textInput(prefix + "name", port.name, 42))) +
+      (catalog.portGroups ? "" : source("Pipe size", "pipeId", select("Pipe size", "pipe", pipeOptions(port.pipeId), canSize ? 'data-reload-port="true"' : "disabled"))) + "</div>" +
+      '<div class="field-row">' + source("Connection", "connection", select("Connection", "connection",
+        options(Object.entries(M.CONNECTIONS), port.connection), 'data-reload-port="true"')) +
+      source("Outward direction", "direction", select("Outward direction", "direction", directionOptions(port.direction))) + "</div>" +
+      source("Suggested attachment", "suggestedAttachmentId", select("Suggested attachment", "attachment",
+        option("", "None", port.suggestedAttachmentId || "") + attachmentOptions(port))) +
+      position +
+      (socket ? insertion : "") +
+      (removable ? action("delete-port", "Remove port", "trash", "small danger", 'data-port="' + html(port.id) + '"') : "") +
       "</div></details>";
   }
 
@@ -1020,27 +1055,11 @@
     const next = { ...entry, name: value("name").trim(), description: value("description").trim() };
     if (catalog.type === "pipes") return { ...next, diameter: numeric("diameter"), stock: numeric("stock") };
     if (catalog.type === "attachments") return { ...next, pipeId: value("pipe"), shape: value("shape"), connection: value("connection") };
-    if (catalog.fresh && catalog.portGroups) {
-      const sizes = new Map();
-      for (const [index, group] of catalog.portGroups.entries()) {
-        for (const id of group) sizes.set(id, value("port-size-" + index));
-      }
-      const ports = entry.ports.map(port => {
-        const pipeId = sizes.get(port.id);
-        if (pipeId === port.pipeId) return port;
-        const resized = { ...port, pipeId };
-        if (resized.suggestedAttachmentId && !attachmentsFor({
-          diameter: scene.maps.pipes.get(pipeId)?.diameter, connection: resized.connection,
-        }).some(entity => entity.id === resized.suggestedAttachmentId)) delete resized.suggestedAttachmentId;
-        return resized;
-      });
-      return { ...next, ports };
-    }
     const ports = entry.ports.map(port => {
       const prefix = "port-" + port.id + "-";
       const connection = value(prefix + "connection");
       const suggestedAttachmentId = value(prefix + "attachment");
-      const pipeId = value(prefix + "pipe");
+      const pipeId = value(catalogPipeInput(port.id));
       const positionUnit = value(prefix + "pos-unit");
       const offsets = [0, 1, 2].map(i => numeric(prefix + "pos" + i));
       if (offsets.some(offset => !Number.isInteger(offset))) throw new Error(port.name + " offsets must be in whole millimeters.");
@@ -1058,23 +1077,45 @@
       return {
         id: port.id, name: value(prefix + "name").trim(), pipeId, connection, direction: value(prefix + "direction"),
         position: { unit: positionUnit, coordinates },
-        depth: { unit: value(prefix + "depth-unit") || "percent", value: form.elements.namedItem(prefix + "depth") ? numeric(prefix + "depth") : 0 },
+        depth: form.elements.namedItem(prefix + "depth") ? { unit: value(prefix + "depth-unit"), value: numeric(prefix + "depth") } :
+          entry.parentId ? port.depth : { unit: "percent", value: 0 },
         ...(suggestedAttachmentId ? { suggestedAttachmentId } : {}),
       };
     });
     return { ...next, shape: value("shape"), category: value("category"), ports };
   }
 
-  function catalogSizeFields(entry) {
+  function catalogPipeInput(portId) {
+    const group = catalog.portGroups?.findIndex(ids => ids.includes(portId)) ?? -1;
+    return group >= 0 ? "port-size-" + group : "port-" + portId + "-pipe";
+  }
+
+  function catalogSizeGroups(entry, definition, parent) {
+    if (catalog.separateSizes) return entry.ports.map(port => [port.id]);
+    return M.fittingPortGroups(entry, scene.maps).flatMap(group => {
+      const sources = new Map();
+      for (const id of group) {
+        const inherited = parent.ports.some(port => port.id === id);
+        const mode = inherited ? Object.hasOwn(portPatch(definition, id) || {}, "pipeId") ? "custom" : "reference" : "local";
+        if (!sources.has(mode)) sources.set(mode, []);
+        sources.get(mode).push(id);
+      }
+      return [...sources.values()];
+    });
+  }
+
+  function catalogSizeFields(entry, definition, parent) {
     const matching = catalog.portGroups.some(group => group.length > 1);
     return '<div class="catalog-ports"><div class="port-form-title"><h3>Port sizes</h3>' +
       (matching ? action("catalog-separate-sizes", "Size ports separately", "", "small") : "") +
-      '</div><p class="note">Port details are copied from the parent fitting.</p>' +
+      "</div>" +
       catalog.portGroups.map((group, index) => {
         const ports = group.map(portId => entry.ports.find(port => port.id === portId));
         const label = ports.map(port => port.name).join(" / ");
-        return field(label, '<select name="port-size-' + index + '" aria-label="' + html(label) + '">' +
-          pipeOptions(ports[0].pipeId) + "</select>");
+        const custom = parent.ports.some(port => port.id === group[0]) ?
+          Object.hasOwn(portPatch(definition, group[0]) || {}, "pipeId") : null;
+        return catalogSource(label, "pipeId", field(label, '<select name="port-size-' + index +
+          '" data-size-group="' + index + '" aria-label="' + html(label) + '">' + pipeOptions(ports[0].pipeId) + "</select>"), custom, group);
       }).join("") + "</div>";
   }
 
@@ -1083,38 +1124,50 @@
     const previousScroll = openPorts ? editor.querySelector(".catalog-form-scroll")?.scrollTop || 0 : 0;
     const remarksOpen = openPorts && editor.querySelector(".catalog-remarks")?.open;
     const referencesOpen = openPorts && editor.querySelector(".catalog-references")?.open;
+    const portsOpen = openPorts && editor.querySelector(".catalog-port-settings")?.open;
     if (!entry) {
       editor.innerHTML = '<p class="empty-text">Choose an entry or add a ' + ENTITY_LABELS[catalog.type] + ".</p>";
       return;
     }
     const { type, fresh } = catalog;
-    const uses = fresh ? [] : M.references(project, type, entry.id);
-    const parent = entry.parentId && scene.maps[type].get(entry.parentId);
+    const definition = catalogDefinition();
+    const uses = fresh ? [] : M.references(project, type, entry.id, scene.maps);
+    const parent = catalogParent(definition);
     const label = ENTITY_LABELS[type];
     const heading = fresh ? parent ? "New derivative of " + parent.name : "New " + label : entry.name;
+    const source = (label, property, control) => catalogSource(label, property, control,
+      parent ? Object.hasOwn(definition, property) : null);
+    const valueField = (label, property, control) => source(label, property, field(label, control));
+    catalog.portGroups = type === "fittings" && parent && entry.category === "fundamental" ?
+      catalogSizeGroups(entry, definition, parent) : null;
     let fields = "";
     if (type === "pipes") {
-      fields = '<div class="field-row">' + field("Diameter", boxNumber("diameter", entry.diameter, "mm", 'min="1"')) +
-        field("Stock length", boxNumber("stock", entry.stock, "mm", 'min="1"')) + "</div>";
+      fields = '<div class="field-row">' + valueField("Diameter", "diameter", boxNumber("diameter", entry.diameter, "mm", 'min="1"')) +
+        valueField("Stock length", "stock", boxNumber("stock", entry.stock, "mm", 'min="1"')) + "</div>";
     } else if (type === "attachments") {
       fields = '<div class="field-row">' +
-        field("Pipe size", '<select name="pipe">' + pipeOptions(entry.pipeId) + "</select>") +
-        field("Connection", '<select name="connection">' + options(Object.entries(M.CONNECTIONS), entry.connection) + "</select>") + "</div>" +
-        field("Shape", '<select name="shape">' + options(Object.entries(M.ATTACHMENT_SHAPES), entry.shape) + "</select>");
-    } else if (fresh && catalog.portGroups) {
-      fields = catalogSizeFields(entry);
+        valueField("Pipe size", "pipeId", '<select name="pipe">' + pipeOptions(entry.pipeId) + "</select>") +
+        valueField("Connection", "connection", '<select name="connection">' + options(Object.entries(M.CONNECTIONS), entry.connection) + "</select>") + "</div>" +
+        valueField("Shape", "shape", '<select name="shape">' + options(Object.entries(M.ATTACHMENT_SHAPES), entry.shape) + "</select>");
     } else {
       const expanded = new Set(openPorts || []);
-      fields = '<div class="field-row">' +
-        field("Category", '<select name="category">' + options([["fundamental", "Fundamental"], ["specialized", "Specialized"]], entry.category) + "</select>") +
-        field("Shape", '<select name="shape">' + options(Object.entries(M.SHAPES), entry.shape) + "</select>") + "</div>" +
+      const customPorts = !parent || Object.hasOwn(definition, "portOrder");
+      const settings = '<div class="field-row">' +
+        valueField("Category", "category", '<select name="category">' + options([["fundamental", "Fundamental"], ["specialized", "Specialized"]], entry.category) + "</select>") +
+        valueField("Shape", "shape", '<select name="shape">' + options(Object.entries(M.SHAPES), entry.shape) + "</select>") + "</div>" +
         (fresh && !entry.parentId ? '<div class="entry-actions">' + action("template-ports", "Use shape's default ports", "", "small") + "</div>" : "") +
-        '<div class="catalog-ports"><div class="port-form-title"><h3>Ports</h3>' +
-        action("add-port", "Add port", "plus", "small", entry.ports.length >= 8 ? "disabled" : "") + "</div>" +
-        (!fresh ? '<p class="note">Create a size variant to change the pipe size of an existing port.</p>' : "") +
-        entry.ports.map(port => catalogPort(port, entry, expanded.has(port.id))).join("") + "</div>";
+        '<div class="catalog-ports">' + source("Port list", "portOrder",
+          '<div class="port-form-title"><h3>Port list</h3>' +
+          (customPorts ? action("add-port", "Add port", "plus", "small", entry.ports.length >= 8 ? "disabled" : "") : "") + "</div>") +
+        (!fresh && !parent ? '<p class="note">Create a size variant to change the pipe size of an existing port.</p>' : "") +
+        entry.ports.map(port => catalogPort(port, entry, definition, parent, expanded.has(port.id))).join("") + "</div>";
+      fields = catalog.portGroups ? catalogSizeFields(entry, definition, parent) +
+        '<details class="catalog-disclosure catalog-port-settings"' + (portsOpen ? " open" : "") +
+        '><summary><strong>Fitting and port details</strong>' + icon("chevron") + '</summary><div class="port-fields">' +
+        settings + "</div></details>" : settings;
     }
-    editor.innerHTML = '<form id="catalog-form" class="catalog-form" novalidate><div class="catalog-form-scroll" tabindex="0" role="region" aria-label="Entry fields">' +
+    editor.innerHTML = '<form id="catalog-form" class="catalog-form' + (parent ? " catalog-derived" : "") +
+      '" novalidate><div class="catalog-form-scroll" tabindex="0" role="region" aria-label="Entry fields">' +
       '<div class="entry-actions"><h3>' + iconBox(type === "pipes" ? "pipe" : entry.shape, entityTone(type, entry)) +
       '<span>' + html(heading) + "</span></h3>" + (fresh ? "" :
         action("catalog-duplicate", "Duplicate", "duplicate", "small") +
@@ -1123,10 +1176,12 @@
       (uses.length ? '<details class="catalog-disclosure catalog-references warning"' + (referencesOpen ? " open" : "") + '><summary>' +
         icon("warning") + "<strong>In use</strong><small>" + html(plural(uses.length, "reference")) + "</small>" + icon("chevron") +
         '</summary><ul class="issue-list">' + uses.map(use => "<li>" + html(use) + "</li>").join("") + "</ul></details>" : "") +
-      field("Name", textInput("name", entry.name, 72, "required")) + fields +
+      (!fresh && parent ? '<p class="note">Parent · ' + html(parent.name) + "</p>" : "") +
+      valueField("Name", "name", textInput("name", entry.name, 72, "required")) + fields +
       '<details class="catalog-disclosure catalog-remarks"' + (remarksOpen ? " open" : "") + '><summary>' + icon("edit") +
-      "<strong>Description / remarks</strong>" + icon("chevron") + '</summary><div class="port-fields"><textarea class="remarks-input" name="description" aria-label="Description / remarks" maxlength="1000" placeholder="Material, standard, supplier, or other notes">' +
-      html(entry.description) + '</textarea></div></details></div><div id="catalog-error" class="field-error" role="alert"' + (catalog.error ? "" : " hidden") + ">" +
+      "<strong>Description / remarks</strong>" + icon("chevron") + '</summary><div class="port-fields">' +
+      source("Description / remarks", "description", '<textarea class="remarks-input" name="description" aria-label="Description / remarks" maxlength="1000" placeholder="Material, standard, supplier, or other notes">' +
+      html(entry.description) + "</textarea>") + '</div></details></div><div id="catalog-error" class="field-error" role="alert"' + (catalog.error ? "" : " hidden") + ">" +
       html(catalog.error) + '</div><div class="dialog-foot">' +
       (fresh ? action("catalog-cancel", "Cancel") : "") + '<button class="button primary" type="submit">' + icon("check") +
       (fresh ? "Add to catalog" : "Save changes") + "</button></div></form>";
@@ -1134,11 +1189,20 @@
   }
 
   function availableName(type, proposed) {
-    const set = new Set(project.schema[type].map(entity => entity.name.toLocaleLowerCase()));
+    const set = new Set([...scene.maps[type].values()].map(entity => entity.name.toLocaleLowerCase()));
     if (!set.has(proposed.toLocaleLowerCase())) return proposed;
     for (let count = 2; ; count++) {
       const candidate = proposed.slice(0, 68) + " " + count;
       if (!set.has(candidate.toLocaleLowerCase())) return candidate;
+    }
+  }
+
+  function availableNameSuffix(entry, parent) {
+    const names = new Set([...scene.maps[catalog.type].values()].filter(item => item.id !== entry.id)
+      .map(item => item.name.toLocaleLowerCase()));
+    for (let count = 1; ; count++) {
+      const suffix = count === 1 ? "copy" : "copy " + count;
+      if (!names.has(M.referencedName(parent.name, suffix).toLocaleLowerCase())) return suffix;
     }
   }
 
@@ -1149,7 +1213,7 @@
     let fresh;
     if (mode !== "new" && entry) {
       const name = mode === "variant" ? (entry.shape === "tee" ? "Reducing tee" : entry.name.slice(0, 63) + " variant") : entry.name.slice(0, 65) + " copy";
-      fresh = { ...M.clone(entry), ...identity, parentId: entry.id, name: availableName(type, name), description: entry.description };
+      fresh = { id: identity.id, parentId: entry.id, name: availableName(type, name) };
     } else {
       const pipeId = project.schema.pipes[0]?.id || "";
       if (type === "pipes") fresh = { ...identity, diameter: 20, stock: 3000 };
@@ -1157,8 +1221,7 @@
       else fresh = { ...identity, shape: "coupler", category: "fundamental", ports: M.templatePorts("coupler", pipeId) };
     }
     catalog.fresh = fresh;
-    catalog.portGroups = type === "fittings" && fresh.parentId && fresh.category === "fundamental" ?
-      mode === "variant" ? fresh.ports.map(port => [port.id]) : M.fittingPortGroups(fresh, scene.maps) : null;
+    catalog.separateSizes = mode === "variant";
     catalog.edited = null;
     catalog.error = "";
     setCatalogListOpen(false);
@@ -1167,22 +1230,125 @@
     $("#catalog-form [name=name]")?.select();
   }
 
+  function catalogStorage(entry, definition = catalogDefinition()) {
+    if (!definition.parentId) return entry;
+    const raw = { id: definition.id, parentId: definition.parentId };
+    for (const field of M.CATALOG_FIELDS[catalog.type]) {
+      if (Object.hasOwn(definition, field)) raw[field] = entry[field];
+    }
+    if (!Object.hasOwn(raw, "name")) raw.nameSuffix = definition.nameSuffix;
+    if (catalog.type !== "fittings") return raw;
+
+    if (Object.hasOwn(definition, "portOrder")) raw.portOrder = entry.ports.map(port => port.id);
+    const inherited = new Set(catalogParent(definition).ports.map(port => port.id));
+    const previous = new Map(catalogEntry(definition).ports.map(port => [port.id, port]));
+    const form = $("#catalog-form");
+    const patches = entry.ports.flatMap(port => {
+      const existing = portPatch(definition, port.id) || {};
+      const fields = inherited.has(port.id) ? M.PORT_FIELDS.filter(field => Object.hasOwn(existing, field)) : M.PORT_FIELDS;
+      const before = previous.get(port.id);
+      const values = fields.map(field => {
+        // An unchanged number can be a rounded display of an override saved in another unit.
+        if (before && Object.hasOwn(existing, field)) {
+          const axis = M.PORT_OFFSETS.indexOf(field);
+          if (axis >= 0) {
+            const diameter = scene.maps.pipes.get(before.pipeId)?.diameter || 1;
+            if (form.elements.namedItem("port-" + port.id + "-pos" + axis)?.valueAsNumber === M.portPositionMm(before, diameter)[axis]) {
+              return [field, existing[field]];
+            }
+          } else if (field === "depthValue") {
+            const input = form.elements.namedItem("port-" + port.id + "-depth");
+            if (!input || input.valueAsNumber === before.depth.value) return [field, existing[field]];
+          }
+        }
+        return [field, M.catalogPortValue(port, field) ?? null];
+      });
+      return fields.length ? [{ id: port.id, ...Object.fromEntries(values) }] : [];
+    });
+    if (patches.length) raw.portOverrides = patches;
+    return raw;
+  }
+
+  function setCatalogDraft(definition) {
+    if (catalog.fresh) catalog.fresh = definition;
+    else catalog.edited = definition;
+    catalog.error = "";
+  }
+
+  function openedCatalogPorts() {
+    return [...$("#catalog-editor").querySelectorAll(".catalog-port[open]")].map(port => port.dataset.port);
+  }
+
+  function changeCatalogSource(control) {
+    const opened = openedCatalogPorts();
+    const field = control.dataset.sourceField;
+    const ids = control.dataset.sourcePorts.split(" ").filter(Boolean);
+    const custom = control.value === "custom";
+    try {
+      const entry = readCatalogForm();
+      const definition = catalogStorage(entry);
+      const parent = catalogParent(definition);
+      if (ids.length) {
+        const patches = definition.portOverrides || [];
+        for (const id of ids) {
+          let patch = patches.find(candidate => candidate.id === id);
+          if (custom) {
+            if (!patch) {
+              patch = { id };
+              patches.push(patch);
+            }
+            patch[field] = M.catalogPortValue(entry.ports.find(port => port.id === id), field) ?? null;
+          } else if (patch) delete patch[field];
+        }
+        definition.portOverrides = patches.filter(patch => Object.keys(patch).length > 1);
+        if (!definition.portOverrides.length) delete definition.portOverrides;
+      } else if (field === "portOrder") {
+        if (custom) definition.portOrder = entry.ports.map(port => port.id);
+        else {
+          delete definition.portOrder;
+          definition.portOverrides = definition.portOverrides?.filter(patch => parent.ports.some(port => port.id === patch.id));
+          if (!definition.portOverrides?.length) delete definition.portOverrides;
+        }
+      } else if (custom) {
+        definition[field] = entry[field];
+        if (field === "name") delete definition.nameSuffix;
+      } else {
+        delete definition[field];
+        if (field === "name") definition.nameSuffix = availableNameSuffix(entry, parent);
+      }
+      const effective = catalogEntry(definition);
+      setCatalogDraft(definition);
+      renderCatalogForm(effective, opened);
+      const controls = [...$("#catalog-form").querySelectorAll("[data-source-field]")];
+      controls.find(next => next.dataset.sourceField === field &&
+        (!ids.length ? !next.dataset.sourcePorts : next.dataset.sourcePorts.split(" ").includes(ids[0])))?.focus({ preventScroll: true });
+    } catch (error) {
+      control.value = control.dataset.sourceMode;
+      showCatalogError(error);
+    }
+  }
+
   function separateCatalogSizes() {
-    const entry = readCatalogForm();
-    catalog.fresh = entry;
-    catalog.portGroups = entry.ports.map(port => [port.id]);
-    renderCatalogForm(entry, []);
-    $("#catalog-form [name=port-size-0]").focus({ preventScroll: true });
+    try {
+      const entry = readCatalogForm();
+      setCatalogDraft(catalogStorage(entry));
+      catalog.separateSizes = true;
+      renderCatalogForm(catalogEntry(), openedCatalogPorts());
+      $("#catalog-form [data-source-field=pipeId]")?.focus({ preventScroll: true });
+    } catch (error) {
+      showCatalogError(error);
+    }
   }
 
   function saveCatalog() {
     const type = catalog.type;
     try {
       const entry = readCatalogForm();
+      const definition = catalogStorage(entry);
       const index = project.schema[type].findIndex(entity => entity.id === entry.id);
       mutate(next => {
-        if (index < 0) next.schema[type].push(entry);
-        else next.schema[type][index] = entry;
+        if (index < 0) next.schema[type].push(definition);
+        else next.schema[type][index] = definition;
       });
       catalog.fresh = null;
       catalog.edited = null;
@@ -1204,16 +1370,20 @@
   function refreshDepthPreview(portFields) {
     const depth = portFields.querySelector("[data-depth-value]");
     const unit = portFields.querySelector("[data-depth-unit]").value;
-    const pipe = scene.maps.pipes.get(portFields.querySelector('select[name$="-pipe"]').value);
+    const pipe = scene.maps.pipes.get($("#catalog-form").elements.namedItem(catalogPipeInput(portFields.dataset.port))?.value);
     const preview = portFields.querySelector("[data-depth-preview]");
     preview.textContent = pipe && depth.value !== "" && depth.validity.valid ? "Effective insertion " +
       M.mm(M.portDepthMm({ connection: "socket", depth: { unit, value: depth.valueAsNumber } }, pipe.diameter)) + "." : "Enter a valid insertion depth.";
   }
 
   function changeDepthUnit(control) {
+    if (catalogDefinition()?.parentId) {
+      updateCatalogPortField(control);
+      return;
+    }
     const portFields = control.closest("[data-port]");
     const depth = portFields.querySelector("[data-depth-value]");
-    const pipe = scene.maps.pipes.get(portFields.querySelector('select[name$="-pipe"]').value);
+    const pipe = scene.maps.pipes.get($("#catalog-form").elements.namedItem(catalogPipeInput(portFields.dataset.port))?.value);
     if (pipe && depth.value !== "" && depth.validity.valid) {
       const effective = M.portDepthMm({ connection: "socket", depth: { unit: control.dataset.depthUnit, value: depth.valueAsNumber } }, pipe.diameter);
       depth.value = control.value === "mm" ? effective : Number((effective * 100 / pipe.diameter).toFixed(6));
@@ -1224,10 +1394,37 @@
     refreshDepthPreview(portFields);
   }
 
+  function updateCatalogPortField(control) {
+    const portId = control.dataset.sizeGroup !== undefined ? catalog.portGroups[Number(control.dataset.sizeGroup)][0] :
+      control.closest("[data-port]").dataset.port;
+    try {
+      const entry = readCatalogForm();
+      const port = entry.ports.find(candidate => candidate.id === portId);
+      if (!entry.parentId) {
+        if (port.connection !== "socket") port.depth = { unit: "percent", value: 0 };
+        if (port.suggestedAttachmentId && !attachmentsFor({
+          diameter: scene.maps.pipes.get(port.pipeId)?.diameter, connection: port.connection,
+        }).some(entity => entity.id === port.suggestedAttachmentId)) delete port.suggestedAttachmentId;
+      }
+      const opened = openedCatalogPorts();
+      setCatalogDraft(catalogStorage(entry));
+      renderCatalogForm(catalogEntry(), opened);
+      const name = control.dataset.sizeGroup === undefined ? control.name : catalogPipeInput(portId);
+      $("#catalog-form").elements.namedItem(name)?.focus({ preventScroll: true });
+    } catch (error) {
+      const previous = catalogEntry().ports.find(candidate => candidate.id === portId);
+      if (control.name.endsWith("-connection")) control.value = previous.connection;
+      else if (control.matches("[data-depth-unit]")) control.value = previous.depth.unit;
+      else if (control.matches("[data-position-unit]")) control.value = previous.position.unit;
+      else control.value = previous.pipeId;
+      showCatalogError(error);
+    }
+  }
+
   function deleteCatalog() {
     const { type, id } = catalog;
     const entry = scene.maps[type].get(id);
-    const uses = M.references(project, type, id);
+    const uses = M.references(project, type, id, scene.maps);
     if (!entry || uses.length) return;
     showSmall("Delete catalog entry", '<p>Delete ' + html(entry.name) + ' from the catalog? You can restore it with Undo.</p>',
       "Delete entry", () => {
@@ -1243,7 +1440,7 @@
     let entry;
     try { entry = readCatalogForm(); }
     catch (error) { showCatalogError(error); return; }
-    const opened = [...document.querySelectorAll(".catalog-port[open]")].map(port => port.dataset.port);
+    const opened = openedCatalogPorts();
     const firstPipeId = project.schema.pipes[0]?.id || "";
     if (operation === "template") {
       entry.ports = M.templatePorts(entry.shape, entry.ports[0]?.pipeId || firstPipeId);
@@ -1257,15 +1454,13 @@
     } else {
       entry.ports = entry.ports.filter(port => port.id !== portId);
     }
-    if (catalog.fresh) catalog.fresh = entry;
-    else catalog.edited = entry;
-    catalog.error = "";
-    renderCatalogForm(entry, opened);
+    setCatalogDraft(catalogStorage(entry));
+    renderCatalogForm(catalogEntry(), opened);
     if (operation === "add") $("#catalog-editor").querySelector(".catalog-port[open]")?.scrollIntoView({ block: "nearest" });
   }
 
   function attachmentsFor(port) {
-    return project.schema.attachments.filter(entity => M.compatible(port, {
+    return [...scene.maps.attachments.values()].filter(entity => M.compatible(port, {
       connection: entity.connection,
       diameter: scene.maps.pipes.get(entity.pipeId).diameter,
     }));
@@ -1640,6 +1835,7 @@
     catalog.id = id;
     catalog.fresh = null;
     catalog.edited = null;
+    catalog.separateSizes = false;
     catalog.error = "";
     renderCatalog(resetList);
   }
@@ -1807,29 +2003,10 @@
     else if (control.matches("[data-attach-port]")) {
       try { setAttachment(control.dataset.attachPort, control.value); }
       catch (error) { renderFinal(); toast(errorText(error), "error"); }
-    } else if (control.matches("[data-depth-unit]")) changeDepthUnit(control);
-    else if (control.matches("[data-reload-port]")) {
-      const portId = control.closest("[data-port]").dataset.port;
-      let entry;
-      try { entry = readCatalogForm(); }
-      catch (error) {
-        const previous = catalogEntry().ports.find(candidate => candidate.id === portId);
-        control.value = control.name.endsWith("-connection") ? previous.connection : previous.pipeId;
-        showCatalogError(error);
-        return;
-      }
-      const port = entry.ports.find(candidate => candidate.id === portId);
-      if (port.connection !== "socket") port.depth = { unit: "percent", value: 0 };
-      if (port.suggestedAttachmentId && !attachmentsFor({
-        diameter: scene.maps.pipes.get(port.pipeId)?.diameter, connection: port.connection,
-      }).some(entity => entity.id === port.suggestedAttachmentId)) delete port.suggestedAttachmentId;
-      const opened = [...document.querySelectorAll(".catalog-port[open]")].map(input => input.dataset.port);
-      const name = control.name;
-      if (catalog.fresh) catalog.fresh = entry;
-      else catalog.edited = entry;
-      renderCatalogForm(entry, opened);
-      $("#catalog-form").elements.namedItem(name)?.focus({ preventScroll: true });
-    }
+    } else if (control.matches("[data-source-field]")) changeCatalogSource(control);
+    else if (control.matches("[data-depth-unit]")) changeDepthUnit(control);
+    else if (control.matches("[data-reload-port], [data-size-group]") ||
+      (control.matches("[data-position-unit]") && catalogDefinition()?.parentId)) updateCatalogPortField(control);
   });
 
   $("#project-file").addEventListener("change", event => { importFile(event, "project"); });

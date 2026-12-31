@@ -74,9 +74,11 @@ assignments and also starts with Q and E.
 - Use **Catalog** to add, duplicate, edit, or delete definitions. Duplicate a
   pipe for a different stock length at the same diameter. **Duplicate** a
   fundamental fitting to size matching ports together. Use **Size ports
-  separately** or **Create size variant** for independent sizes. Both flows
-  copy the parent's port details. The catalog keeps its save controls visible as
-  you scroll through entries and fields.
+  separately** or **Create size variant** for independent sizes. In a duplicate
+  or variant, **Reference** follows the parent and **Custom** saves a value for
+  that entry. Linked names use a suffix to stay unique. A referenced port list
+  follows the parent's ports. Choose **Custom** on the port list to add or remove
+  ports. Copies from earlier files retain their saved values as custom fields.
 - The defaults are 20, 25, 32, 40, 50, and 63 mm diameters with 3 m stock.
   Starter fitting geometry and insertion depths are adjustable visual
   defaults. Port offsets are entered in whole millimeters. Proportional
@@ -88,8 +90,7 @@ assignments and also starts with Q and E.
   shortcut assignments. Both are JSON. Opening a project restores the
   shortcuts saved in that file. Backups made before shortcut export keep
   your current assignments.
-  Opening files from the earlier version upgrades their dimensions to whole
-  millimeters.
+  Version 1 backups are rounded to whole millimeters on import.
 - The browser autosaves the open project. Use **Export project** to keep a
   separate copy. The editor validates imports and catalog edits against live
   connections, stock limits, and referenced definitions.

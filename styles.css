@@ -413,6 +413,14 @@ svg { display: block; width: 100%; height: 100%; }
 .entry-actions h3 { display: flex; align-items: center; gap: 8px; flex-basis: 100%; font-size: 1.05rem; line-height: 1.3; overflow-wrap: anywhere; }
 .catalog-form .dialog-foot { flex: none; padding: 10px 16px; }
 .catalog-ports { display: grid; gap: 8px; }
+.catalog-derived .field-row { grid-template-columns: 1fr; }
+.catalog-source-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; min-width: 0; }
+.catalog-source-field fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.catalog-source-select {
+  min-height: 35px; padding: 6px; border: 1px solid var(--outline); border-radius: 6px;
+  color: var(--text); background: var(--field-bg); font-size: .82rem;
+}
+.catalog-source-select[data-source-mode="reference"] { color: var(--accent-light); background: var(--accent-bg); }
 .catalog-disclosure { background: var(--card); border: 1px solid var(--outline); border-radius: 8px; min-width: 0; }
 .catalog-disclosure[open] { border-color: var(--strong-outline); }
 .catalog-disclosure summary { padding: 9px 10px; display: flex; align-items: center; gap: 8px; user-select: none; font-size: .88rem; list-style: none; }
