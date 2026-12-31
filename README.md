@@ -21,7 +21,8 @@ Open `index.html` from this folder in a browser, or run `node preview.cjs` and o
    The pipe inspector shows its exposed length and the distance between the
    connected fitting centres. Each centre requires a unique intersection of
    the fitting's port axes.
-   A fitting's open output ports show their world X, Y, and Z in millimeters.
+   Click a pipe or fitting port in the viewport or under **Connections** to
+   see its world X, Y, and Z in millimeters in the bottom status bar.
 
 Drag to orbit, right-drag or Shift-drag to pan, and scroll or pinch to zoom.
 Use the camera presets for isometric, top, front, and side views.

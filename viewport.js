@@ -289,6 +289,8 @@
       this.placing = placing;
       this.anchorPreview = anchorPreview;
       this.transformPivot = transformPivot;
+      const occupied = !placing && !positioningAnchor && !transformPivot ? this.occupiedPortMarkers() : [];
+      this.portMarkers = [...occupied, ...scene.targets.filter(port => !port.anchor), ...scene.targets.filter(port => port.anchor)];
       this.canvas.dataset.positioningAnchor = String(!!positioningAnchor);
       this.paths = [...scene.items.values()].map(item => ({ id: item.part.id, item, paths: M.tubesForItem(item) }));
       this.modelBounds = M.bounds(scene);
@@ -557,15 +559,37 @@
       ctx.fillText("0, 0, 0", origin[0] + 5, origin[1] + 25);
     }
 
+    occupiedPortMarkers() {
+      const ports = [];
+      const seen = new Set();
+      for (const item of this.scene.items.values()) {
+        for (const port of item.ports) {
+          const linked = this.scene.links.get(port.key);
+          if (seen.has(port.key) || (!linked && !this.scene.assigned.has(port.key))) continue;
+          const linkedVisible = linked?.item && this.scene.items.has(linked.item.part.id);
+          // Joined port mouths coincide. Prefer the selected side of the joint.
+          const preferLinked = linkedVisible && (linked.key === this.target ||
+            (port.key !== this.target && linked.item.part.id === this.selected));
+          ports.push(preferLinked ? linked : port);
+          if (linkedVisible) seen.add(linked.key);
+        }
+      }
+      return ports;
+    }
+
     drawMarkers(ctx, camera) {
       const theme = this.theme;
-      const targets = this.scene.targets.filter(port => !port.anchor);
-      for (const port of targets) {
+      for (const port of this.portMarkers) {
+        if (port.anchor) continue;
         const active = this.target === port.key;
         if (!this.markers && !this.placing && !active) continue;
         const [x, y, z] = camera.point(port.point);
         if (camera.eye && camera.distance - z < camera.near) continue;
         if (x < -10 || x > this.width + 10 || y < -10 || y > this.height + 10) continue;
+        if (!active && (this.scene.links.has(port.key) || this.scene.assigned.has(port.key))) {
+          circle(ctx, x, y, 3.5, theme.overlay, theme.neutral, 1.25);
+          continue;
+        }
         circle(ctx, x, y, active ? 13 : 10, theme.accentHalo);
         circle(ctx, x, y, active ? 6 : 4.5, theme.markerFill, active ? theme.highlight : theme.marker, active ? 1.8 : 1.3);
         if (active) circle(ctx, x, y, 2.25, theme.highlight);
@@ -672,12 +696,12 @@
       const camera = this.camera();
       let closest = null;
       if (!partsOnly && (this.markers || this.placing)) {
-        const portTargets = [...this.scene.targets.filter(port => !port.anchor), ...this.scene.targets.filter(port => port.anchor)];
-        for (const port of portTargets) {
+        for (const port of this.portMarkers) {
           const center = camera.point(port.point);
           if (camera.eye && camera.distance - center[2] < camera.near) continue;
           const distance = Math.hypot(x - center[0], y - center[1]);
-          if (distance > 12 || (closest && closest.distance < distance)) continue;
+          const occupied = this.scene.links.has(port.key) || this.scene.assigned.has(port.key);
+          if (distance > (occupied ? 8 : 12) || (closest && closest.distance < distance)) continue;
           closest = { kind: "port", key: port.key, distance };
         }
       }

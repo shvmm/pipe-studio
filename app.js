@@ -251,7 +251,7 @@
       anchorDraft.layerId = scene.anchors.get(anchorDraft.id)?.layerId || placementLayerId;
     }
     if (!selected) transformDraft = null;
-    if (!targetPort(activeTarget)) activeTarget = null;
+    if (!targetPort(activeTarget) && !visiblePort(activeTarget)?.item) activeTarget = null;
     if (!draft) return;
     const entity = scene.maps[draft.kind + "s"].get(draft.entityId);
     if (!entity) draft = null;
@@ -261,11 +261,14 @@
     } else if (!targetPort(draft.target)) draft.target = chooseDefaultTarget();
   }
 
-  function targetPort(portKey) {
-    if (portKey === M.ORIGIN.key) return scene.originAvailable ? M.ORIGIN : null;
-    if (!portKey || scene.links.has(portKey) || scene.assigned.has(portKey)) return null;
+  function visiblePort(portKey) {
     const port = scene.ports.get(portKey);
     return port && scene.layers.get((port.item || port.anchor).layerId).visible ? port : null;
+  }
+
+  function targetPort(portKey) {
+    if (portKey === M.ORIGIN.key) return scene.originAvailable ? M.ORIGIN : null;
+    return scene.links.has(portKey) || scene.assigned.has(portKey) ? null : visiblePort(portKey);
   }
 
   function portName(port) {
@@ -311,7 +314,8 @@
   }
 
   function chooseTarget(portKey) {
-    const port = targetPort(portKey);
+    const visible = visiblePort(portKey);
+    const port = targetPort(portKey) || (!draft && visible?.item ? visible : null);
     if (!port) return;
     if (draft?.kind === "attachment" && (!port.item || !attachmentMatches(scene.maps.attachments.get(draft.entityId), port))) return;
     activeTarget = portKey;
@@ -865,14 +869,17 @@
       const link = scene.links.get(port.key);
       const installed = scene.assigned.get(port.key);
       const status = installed ? installed.label + " · " + installed.entity.name : link ? portName(link) : "Open";
-      const tag = link ? "div" : "button";
-      const attributes = installed ? 'data-action="select-part" data-id="' + html(installed.part.id) + '"' :
-        link ? "" : 'data-action="target" data-target="' + html(port.key) + '"' + (targetPort(port.key) ? "" : " disabled");
+      const active = activeTarget === port.key;
       const coordinates = !link && !installed && item.part.kind === "fitting" && (port !== item.inlet || activeTarget === port.key) ?
         '<small class="port-position">' + html(portCoordinates(port)) + "</small>" : "";
-      return "<" + tag + ' class="port-row' + (activeTarget === port.key ? " active" : "") + '" ' + attributes + '><span class="port-dot ' +
+      const row = '<button type="button" class="port-row' + (active ? " active" : "") +
+        '" data-action="target" data-target="' + html(port.key) + '" aria-pressed="' + active + '"' + (visiblePort(port.key) ? "" : " disabled") +
+        '><span class="port-dot ' +
         (installed ? "attached" : link ? "linked" : "") + '"></span><span><strong>' + html(port.name) + "</strong><small>" +
-        html(connectionName(port) + " · " + status) + "</small>" + coordinates + "</span>" + (tag === "button" ? icon("port") : "") + "</" + tag + ">";
+        html(connectionName(port) + " · " + status) + "</small>" + coordinates + "</span>" + icon("port") + "</button>";
+      return installed ? '<div class="port-with-attachment">' + row +
+        action("select-part", "", installed.entity.shape, "small", 'data-id="' + html(installed.part.id) +
+          '" title="Select ' + html(status) + '" aria-label="Select ' + html(status) + '"') + "</div>" : row;
     }).join("") + "</div>";
   }
 
@@ -912,7 +919,7 @@
     const pipe = part.kind === "pipe";
     const fitted = !!part.endMount;
     const lengthInput = mode => fitted ? "readonly" : 'min="1" data-edit-length="' + mode + '"';
-    const active = item.ports.find(port => port.key === activeTarget);
+    const active = item.ports.find(port => port.key === activeTarget && targetPort(port.key));
     const properties = pipe ? props([["Pipe size", "Ø" + M.mm(entity.diameter)], ["Stock limit", M.mm(entity.stock)],
       ["Start insertion", M.mm(item.startDepth)], ["End insertion", M.mm(item.endDepth)]]) :
       props(item.ports.map(port => [port.name, "Ø" + M.number(port.diameter) + (port.depth ? " / " + M.mm(port.depth) + " depth" : " mm")]));
@@ -1172,6 +1179,11 @@
     const count = $("#part-selection-count");
     count.textContent = selection.length ? selectionLabel(selection) : "";
     count.hidden = !selection.length;
+    const port = visiblePort(draft ? draft.target : activeTarget);
+    const readout = $("#port-coordinate-status");
+    readout.hidden = !port?.item;
+    $("#port-coordinate-name").textContent = port?.item ? portName(port) : "";
+    $("#port-coordinate-values").textContent = port?.item ? portCoordinates(port) : "";
     $("#blank-hint").hidden = scene.items.size > 0 || scene.anchors.size > 0 || !!draft || !!anchorDraft;
     $('[data-action="new-anchor"]').setAttribute("aria-pressed", String(positioningAnchor()));
     const saveStatus = $("#save-status");
@@ -2289,7 +2301,12 @@
         break;
       }
       case "select-anchor": selectAnchor(data.id); break;
-      case "target": chooseTarget(data.target); break;
+      case "target":
+        chooseTarget(data.target);
+        if (button.classList.contains("port-row")) {
+          $("#inspector-body").querySelector('.port-row[data-target="' + CSS.escape(data.target) + '"]')?.focus({ preventScroll: true });
+        }
+        break;
       case "transform": startTransform(); break;
       case "transform-turn":
         transformDraft.rotation = M.rotateStep(transformDraft.rotation, Number(data.axis), Number(data.sign));

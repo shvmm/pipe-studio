@@ -350,6 +350,7 @@ svg { display: block; width: 100%; height: 100%; }
 .port-row, .layout-row { width: 100%; display: flex; align-items: center; gap: 9px; padding: 7px; text-align: left; min-width: 0; border-radius: 6px; border: 1px solid var(--outline); background: var(--card); }
 .port-row:is(button):hover { border-color: var(--accent-outline); background: var(--accent-bg); }
 .port-row.active, .layout-row.active { border-color: var(--accent-outline); background: var(--accent-bg); }
+.port-with-attachment { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 5px; }
 .port-row > span:nth-child(2), .layout-row > span:nth-child(2) { min-width: 0; flex: 1; }
 .port-row strong, .layout-row strong { font-size: .84rem; font-weight: 650; display: block; overflow-wrap: anywhere; }
 .port-row small, .layout-row small { display: block; font-size: .75rem; color: var(--muted); margin-top: 2px; }
@@ -394,13 +395,16 @@ svg { display: block; width: 100%; height: 100%; }
 .layout-row .part-icon { width: 29px; height: 29px; }
 .layout-row .part-icon [data-icon] { width: 18px; height: 18px; }
 
-.statusbar { min-height: 34px; display: flex; gap: 13px; align-items: center; padding: 5px 17px; border-top: 1px solid var(--border); color: var(--muted); background: var(--header); font-size: .77rem; }
+.statusbar { min-height: 34px; display: flex; flex-wrap: wrap; gap: 4px 13px; align-items: center; padding: 5px 17px; border-top: 1px solid var(--border); color: var(--muted); background: var(--header); font-size: .77rem; }
 .save-indicator, .unit-status, .grid-status { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .save-indicator > span:first-child { border-radius: 50%; width: 6px; height: 6px; background: var(--accent); box-shadow: 0 0 0 3px var(--accent-bg); }
 .save-indicator.warning > span:first-child { background: var(--warning); box-shadow: 0 0 0 3px var(--warning-bg); }
 .open-port-count { color: var(--pipe-ink); }
 .part-selection-status { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 9px; }
 #part-selection-count { color: var(--accent-light); font-weight: 650; }
+.port-coordinate-status:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 7px; min-width: 0; color: var(--accent-light); }
+#port-coordinate-name { max-width: min(18rem, 100%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#port-coordinate-values { font-family: var(--mono); }
 .viewport-stats { font-family: var(--mono); white-space: nowrap; }
 .status-divider { width: 1px; height: 13px; background: var(--border); }
 .status-spacer { flex: 1; }
