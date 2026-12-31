@@ -54,6 +54,9 @@ Select a placed pipe and choose **Colour** to open the 216-swatch hexagon.
 You can also enter three-digit hex using 0, 3, 6, 9, C or F per channel.
 Select the centre swatch for the default colour. Project backups retain
 layers, visibility, and pipe colours.
+**Next pipe colour** in the inspector lists the colours already used in the
+layout. Pick one to reuse it on newly placed pipes, including **Fit pipe**,
+or choose **Default**.
 Hold **Ctrl** or **Cmd** and click components to toggle them in the
 selection. Choose a **Layer** in the inspector to move the selection together.
 **Change colour** applies to pipes in the selection. Undo restores a batch
@@ -157,9 +160,10 @@ to cycle to the next distinct roll or **Shift+R** to cycle back. **Q** and
 
 ## Place an attachment
 
-Choose a tap or other attachment from the parts picker. Select a compatible
-open port in the viewport or the **Connect at** list, choose its layer, and
-place it. Select a placed attachment in the viewport, the layout list, or
+Choose a tap, shower head, or other attachment from the parts picker. The
+default shower head has a male Ø20 mm thread and fits a matching female port.
+Select a compatible open port in the viewport or the **Connect at** list,
+choose its layer, and place it. Select a placed attachment in the viewport, the layout list, or
 its host's **Connections** to inspect it, move it to a layer, or remove it.
 
 ## Export a PDF

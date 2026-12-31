@@ -60,6 +60,7 @@
     diverter: '<path d="M3 10v6m18-6v6M3 13h18M12 13v8m-3 0h6M12 13V8h4V3m-3 0h6"/><circle cx="12" cy="13" r="2" fill="var(--part-fill)"/>',
     custom: '<path d="M6 4v6h6v10m0-10 6-6m-6 6h8"/>',
     tap: '<path d="M5 11h8a5 5 0 0 1 5 5v2h-4v-2a1 1 0 0 0-1-1H5zm6 0V6M8 6h6M4 10v6"/>',
+    shower: '<path d="M3 6h6a4 4 0 0 1 4 4m-5 4h10l-2-4h-6zm1 3v1m4-1v3m4-3v1"/>',
     fixture: '<rect x="7" y="7" width="10" height="10" rx="3"/><path d="M12 3v4m0 10v4"/>',
   };
   const svg = name => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">' +
@@ -112,6 +113,7 @@
   let anchorExpanded = null;
   let draftResult = null;
   let placementLayerId = M.DEFAULT_LAYER.id;
+  let placementPipeColour = "";
   let palette = "fittings";
   let inspector = "selection";
   let toastTimer;
@@ -655,8 +657,10 @@
       mount: source.anchor ? { anchorId: source.anchor.definition.id, portId: source.id } :
         source.item ? { partId: source.item.part.id, portId: source.id } : null,
     };
-    if (draft.kind === "pipe") part.length = { mode: draft.lengthMode, value: draft.value === "" ? NaN : Number(draft.value) };
-    else part.inlet = draft.inlet;
+    if (draft.kind === "pipe") {
+      part.length = { mode: draft.lengthMode, value: draft.value === "" ? NaN : Number(draft.value) };
+      if (placementPipeColour) part.colour = placementPipeColour;
+    } else part.inlet = draft.inlet;
     return part;
   }
 
@@ -1064,11 +1068,12 @@
     $("#inspector-subtitle").textContent = draft ? "Preview and place a component" : anchorDraft || transformDraft ? placementStepLabel() :
       inspector === "layout" ? "Placed components and anchors" : "Dimensions and connections";
     $('[data-action="toggle-layout"]').setAttribute("aria-pressed", inspector === "layout");
-    $("#inspector-body").innerHTML = inspector === "layout" ? renderOutliner() : draft ? renderDraft() : anchorDraft ? renderAnchorEditor() :
+    const content = inspector === "layout" ? renderOutliner() : draft ? renderDraft() : anchorDraft ? renderAnchorEditor() :
       transformDraft ? renderTransform(item) : selectedParts.size > 1 ? renderPartBatch() : item ? renderSelected(item) :
       '<div class="help-box"><strong>' + (scene.items.size || scene.anchors.size ? "Select a component" : "Origin is ready") + '</strong><p class="note">' +
       (scene.items.size || scene.anchors.size ? "Select a port in the layout to start or continue a run." :
         "Choose a pipe or fitting to start a layout at X 0, Y 0, Z 0.") + "</p></div>";
+    $("#inspector-body").innerHTML = renderPlacementPipeColours() + content;
   }
 
   function layerLabel(layer) {
@@ -1792,6 +1797,26 @@
       (colour ? ' style="--pipe-swatch:' + html(colour) + '"' : "") + ' aria-hidden="true"></span>';
   }
 
+  function renderPlacementPipeColours() {
+    const inUse = [...scene.items.values()].filter(item => item.part.kind === "pipe" && item.part.colour)
+      .map(item => item.part.colour.toLowerCase());
+    const colours = [...new Set(["", placementPipeColour, ...inUse])].sort();
+    return '<section class="placement-pipe-colours" aria-labelledby="placement-colour-title">' +
+      '<h3 id="placement-colour-title">Next pipe colour</h3><div class="placement-colour-options">' + colours.map(colour => {
+        const label = colour ? colour.toUpperCase() : "Default";
+        return '<button type="button" class="button small placement-colour-choice" data-action="placement-pipe-colour" data-colour="' +
+          html(colour) + '" aria-pressed="' + (colour === placementPipeColour) + '">' + colourSwatch(colour) + html(label) + "</button>";
+      }).join("") + "</div></section>";
+  }
+
+  function choosePlacementPipeColour(colour) {
+    if (colour === placementPipeColour || (colour && !M.isPipeColour(colour))) return;
+    placementPipeColour = colour;
+    renderInspector();
+    refreshPreview();
+    $('.placement-colour-choice[aria-pressed="true"]')?.focus({ preventScroll: true });
+  }
+
   function commonPipeColour(ids) {
     const colours = ids.map(id => scene.items.get(id).part.colour?.toLowerCase() || "");
     return colours.every(colour => colour === colours[0]) ? colours[0] : null;
@@ -1833,6 +1858,7 @@
         const part = {
           id: M.id(), kind: "pipe", entityId: $("#fit-pipe-stock").value, direction: M.ORIGIN_DIRECTION, roll: 0,
           layerId: $("#fit-pipe-layer").value, mount: mount(fit.start), endMount: mount(fit.end),
+          ...(placementPipeColour ? { colour: placementPipeColour } : {}),
         };
         const next = { ...project, layout: { ...project.layout, parts: [...project.layout.parts, part] } };
         const candidate = M.resolve(next, scene.maps);
@@ -2180,6 +2206,7 @@
       draft = null;
       anchorDraft = null;
       transformDraft = null;
+      placementPipeColour = "";
       inspector = "selection";
       viewport.needsFit = true;
     }, nextScene);
@@ -2285,6 +2312,7 @@
       case "rename-layer": renameLayer(data.id); break;
       case "delete-layer": deleteLayer(data.id); break;
       case "pipe-colour": showPipeColour(); break;
+      case "placement-pipe-colour": choosePlacementPipeColour(data.colour); break;
       case "fit-pipe": showFitPipe(); break;
       case "choose-pipe-colour":
         $("#pipe-colour-value").value = data.colour;

@@ -36,7 +36,7 @@
     mixer: "Wall-mounted mixer with an integral tap. All three male ports face the wall. The inlets are 150 mm apart and the shower outlet is 150 mm above their midpoint.",
     diverter: "The hot and cold inlets and straight spout form a tee. The push button selects the spout or raised shower outlet.",
   };
-  const ATTACHMENT_SHAPES = { tap: "Tap", fixture: "Fixture" };
+  const ATTACHMENT_SHAPES = { tap: "Tap", shower: "Shower head", fixture: "Fixture" };
   const ORIGIN = { key: "origin", point: [0, 0, 0], name: "Origin" };
   const ORIGIN_DIRECTION = "1,0,0";
   const TYPES = ["pipes", "fittings", "attachments"];
@@ -50,8 +50,8 @@
     "depthUnit", "depthValue"];
   const PROJECT = "plumbing-project";
   const SCHEMA = "plumbing-schema";
-  const VERSION = 7;
-  const LEGACY_VERSIONS = [1, 2, 3, 4, 5, 6];
+  const VERSION = 8;
+  const LEGACY_VERSIONS = [1, 2, 3, 4, 5, 6, 7];
   const PORT_SEPARATOR = "/";
   const EPSILON = 1e-6;
   const IDENTITY_ROTATION = Object.freeze([0, 0, 0, 1]);
@@ -178,6 +178,10 @@
     return { id: "fitting-" + shape, name, description: VALVES[shape], category: "specialized", shape, ports: templatePorts(shape, pipeId) };
   }
 
+  function showerHeadDefinition(pipeId, name = ATTACHMENT_SHAPES.shower) {
+    return { id: "shower-20", name, description: "Mounts to a matching female-thread port.", pipeId, connection: "male", shape: "shower" };
+  }
+
   function starterSchema() {
     const diameters = [20, 25, 32, 40, 50, 63];
     const pipes = diameters.map(diameter => ({ id: "pipe-" + diameter, name: "Ø" + diameter + " mm pipe", diameter, stock: 3000, description: "" }));
@@ -193,9 +197,10 @@
         shape, ports: templatePorts(shape, firstSize, secondSize, threaded ? "tap-20" : ""),
       };
     });
-    const attachments = [{
-      id: "tap-20", name: "Tap", description: "Fits the threaded elbow outlet.", pipeId: "pipe-20", connection: "male", shape: "tap",
-    }];
+    const attachments = [
+      { id: "tap-20", name: "Tap", description: "Fits the threaded elbow outlet.", pipeId: "pipe-20", connection: "male", shape: "tap" },
+      showerHeadDefinition("pipe-20"),
+    ];
     return { type: SCHEMA, version: VERSION, pipes, fittings, attachments };
   }
 
@@ -439,13 +444,17 @@
       }
     }
     const maps = validateSchema(schema, legacyNames);
+    const fixtureSize = legacy && [...maps.pipes.values()].find(pipe => pipe.diameter === 20);
     if (addValves) {
-      const size = [...maps.pipes.values()].find(pipe => pipe.diameter === 20);
       for (const shape of Object.keys(VALVES)) {
-        if (!size || schema.fittings.length >= 2500 || maps.fittings.has("fitting-" + shape)) continue;
+        if (!fixtureSize || schema.fittings.length >= 2500 || maps.fittings.has("fitting-" + shape)) continue;
         const name = availableCatalogName(SHAPES[shape], maps.catalogNames);
-        schema.fittings.push(valveDefinition(shape, size.id, name));
+        schema.fittings.push(valveDefinition(shape, fixtureSize.id, name));
       }
+    }
+    if (fixtureSize && schema.attachments.length < 2500 && !maps.attachments.has("shower-20")) {
+      const name = availableCatalogName(ATTACHMENT_SHAPES.shower, maps.catalogNames);
+      schema.attachments.push(showerHeadDefinition(fixtureSize.id, name));
     }
     if (migrateWallMixer) {
       const mixer = schema.fittings.find(entry => entry.id === "fitting-mixer" && entry.shape === "mixer" && !entry.parentId);
@@ -558,7 +567,10 @@
     const move = point => add(pose.position, rotate(point));
     for (const port of item.ports) {
       const attachment = assigned.get(port.key);
-      if (attachment) attachment.sideways = rotate(attachmentSide(port.vector));
+      if (attachment) {
+        attachment.sideways = rotate(attachmentSide(port.vector));
+        if (attachment.entity.shape === "shower") attachment.down = rotate([0, 0, -1]);
+      }
       port.localVector = port.vector;
       port.vector = rotate(port.vector);
       port.point = move(port.point);
@@ -1088,12 +1100,24 @@
     return Math.abs(direction[2]) > 0.9 ? [1, 0, 0] : [0, 0, -1];
   }
 
-  function tubesForAttachment({ port, entity, diameter: d, sideways = attachmentSide(port.vector) }) {
+  function tubesForAttachment({ port, entity, diameter: d, sideways = attachmentSide(port.vector), down = [0, 0, -1] }) {
     const start = port.point;
     const direction = port.vector;
+    const tube = (a, b, radiusRatio) => ({ points: [a, b], radius: modelRadius(d, radiusRatio), style: "attachment" });
+    if (entity.shape === "shower") {
+      const arm = add(start, mul(direction, roundMm(d * 3.6)));
+      const returnBend = dot(direction, down) < -0.9;
+      const neck = returnBend ? add(arm, mul(sideways, roundMm(d * 3.1))) : arm;
+      const crown = add(neck, mul(down, roundMm(d * 0.6)));
+      const face = add(crown, mul(down, roundMm(d * 0.5)));
+      const rim = add(face, mul(down, roundMm(d * 0.2)));
+      const shoulder = tube(crown, face, 1.1);
+      shoulder.endRadius = modelRadius(d, 2.15);
+      return [tube(start, arm, 0.4), ...(returnBend ? [tube(arm, neck, 0.4)] : []),
+        tube(neck, crown, 0.48), shoulder, tube(face, rim, 2.15)];
+    }
     const elbow = add(start, mul(direction, roundMm(d * 1.7)));
     const end = add(elbow, mul(sideways, roundMm(d * 1.15)));
-    const tube = (a, b, radiusRatio) => ({ points: [a, b], radius: modelRadius(d, radiusRatio), style: "attachment" });
     const segments = [tube(start, elbow, 0.52), { point: elbow, radius: modelRadius(d, 0.59), style: "attachment" }];
     if (entity.shape === "tap") {
       const top = add(elbow, mul(sideways, -roundMm(d * 0.85)));
