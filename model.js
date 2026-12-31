@@ -613,7 +613,9 @@
       must(port && entity && !links.has(port.key) && !assigned.has(port.key), "An attachment refers to a missing or occupied port or catalog entry.");
       const diameter = maps.pipes.get(entity.pipeId).diameter;
       must(compatible(port, { diameter, connection: entity.connection }), entity.name + " is incompatible with " + port.item.label + " · " + port.name + ".");
-      assigned.set(port.key, { port, entity, diameter, layerId: resolveLayer(attachment, entity.name, port.item.layerId) });
+      const part = { ...attachment, id: port.key, kind: "attachment", mount: { partId: attachment.partId, portId: attachment.portId } };
+      const label = "A" + String(assigned.size + 1).padStart(2, "0");
+      assigned.set(port.key, { part, label, ports: [], port, entity, diameter, layerId: resolveLayer(attachment, entity.name, port.item.layerId) });
     }
 
     for (const item of items.values()) {
@@ -660,6 +662,7 @@
         if (pose) poseItem(item, pose, assigned);
       }
     }
+    for (const item of assigned.values()) items.set(item.part.id, item);
     const open = [...ports.values()].filter(port => port.item && !links.has(port.key) && !assigned.has(port.key));
     const starts = [...ports.values()].filter(port => port.anchor && !links.has(port.key));
     const targets = [...(originAvailable ? [ORIGIN] : []), ...starts, ...open];
@@ -685,7 +688,7 @@
     must(isVector(position, 3) && position.every(positionMm), "Enter translation in whole millimeters.");
     must(isUnitVector(rotation, 4), "Choose a valid rotation.");
     const selected = scene.items.get(partId);
-    must(selected, "Select a pipe or fitting to transform.");
+    must(selected?.runRootId, "Select a pipe or fitting to transform.");
     const runRoot = scene.items.get(selected.runRootId);
     const root = scope === "branch" ? selected : runRoot;
     const pivot = selected.inlet.point;
@@ -715,6 +718,7 @@
     let cut = 0;
     let span = 0;
     let stock = 0;
+    let fittingCount = 0;
     const increment = (collection, entity) => collection.set(entity.id, { entity, count: (collection.get(entity.id)?.count || 0) + 1 });
     for (const item of scene.items.values()) {
       if (item.part.kind === "pipe") {
@@ -722,13 +726,14 @@
         cut += item.cut;
         span += item.span;
         stock += item.entity.stock;
-      } else {
+      } else if (item.part.kind === "fitting") {
         increment(fittings, item.entity);
+        fittingCount++;
       }
     }
     for (const { entity } of scene.assigned.values()) increment(attachments, entity);
     return { pipes, fittings: [...fittings.values()], attachments: [...attachments.values()], cut, span, stock,
-      pipeCount: pipes.length, fittingCount: scene.items.size - pipes.length, attachmentCount: scene.assigned.size };
+      pipeCount: pipes.length, fittingCount, attachmentCount: scene.assigned.size };
   }
 
   function references(project, type, entityId, maps = validateSchema(project.schema)) {
@@ -794,7 +799,8 @@
       }
       return remaining;
     });
-    const attachments = project.layout.attachments.filter(attachment => !removed.has(attachment.partId));
+    const attachments = project.layout.attachments.filter(attachment =>
+      !removed.has(attachment.partId) && !removed.has(key(attachment.partId, attachment.portId)));
     return { ...project, layout: { ...project.layout, parts, attachments } };
   }
 
@@ -802,6 +808,7 @@
   const modelRadius = (diameter, radiusRatio) => Math.max(1, roundMm(diameter * radiusRatio * 2)) / 2;
 
   function tubesForItem(item) {
+    if (item.part.kind === "attachment") return tubesForAttachment(item);
     if (item.part.kind === "pipe") {
       return [{ points: item.ports.map(port => port.point), radius: item.entity.diameter / 2, style: "pipe", hollow: true, colour: item.part.colour }];
     }
@@ -948,7 +955,7 @@
   }
 
   function bounds(scene) {
-    const all = [...scene.items.values()].flatMap(tubesForItem).concat([...scene.assigned.values()].flatMap(tubesForAttachment));
+    const all = [...scene.items.values()].flatMap(tubesForItem);
     for (const anchor of scene.anchors.values()) all.push({ points: [anchor.point, ...anchor.ports.map(port => port.point)], radius: 0 });
     const minimum = [Infinity, Infinity, Infinity];
     const maximum = [-Infinity, -Infinity, -Infinity];
@@ -1001,6 +1008,6 @@
     IDENTITY_ROTATION, rotateStep, transformProject, DEFAULT_LAYER, COLOUR_DIGITS, isPipeColour, visibleScene,
     id, clone, key, anchorKey, mountKey, number, mm, roundMm, positionMm, templatePorts, starterSchema, blankProject, exampleProject, compatible, resolveAnchor,
     readSchema, readProject, portPositionMm, portDepthMm, validateSchema, resolve, report, references, removalIds, removeParts, pipeFittingDistance,
-    tubesForItem, tubesForAttachment, fittingOrientations, fittingPortGroups, bounds, pipeClearances,
+    tubesForItem, fittingOrientations, fittingPortGroups, bounds, pipeClearances,
   };
 })();

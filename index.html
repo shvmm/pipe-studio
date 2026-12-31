@@ -34,6 +34,7 @@
         <hr>
         <button data-action="import-project"><span data-icon="upload"></span>Import project</button>
         <button data-action="export-project"><span data-icon="download"></span>Export project</button>
+        <button data-action="export-pdf"><span data-icon="download"></span>Export layered PDF</button>
       </div>
     </details>
     <div class="header-actions">
@@ -43,7 +44,6 @@
       </div>
       <button class="icon-button theme-button" data-action="theme" aria-label="Light mode" aria-pressed="false" title="Switch to light mode"><span data-icon="sun"></span></button>
       <button class="button header-button" data-action="catalog"><span data-icon="library"></span><span>Catalog</span></button>
-      <button class="button primary header-button" data-action="finalize"><span data-icon="layers"></span><span>Finalize</span></button>
     </div>
   </header>
 
@@ -163,24 +163,12 @@
         <div class="catalog-index-content" id="catalog-index-content">
           <div class="catalog-index-actions">
             <button class="button small full" data-action="catalog-new" id="catalog-new"></button>
-            <button class="button small full" data-action="catalog-new" data-type="attachments" id="catalog-new-attachment" hidden><span data-icon="plus"></span>Add end attachment</button>
+            <button class="button small full" data-action="catalog-new" data-type="attachments" id="catalog-new-attachment" hidden><span data-icon="plus"></span>Add attachment</button>
           </div>
           <div id="catalog-list" tabindex="0" role="region" aria-label="Catalog entry list"></div>
         </div>
       </section>
       <section class="catalog-editor" id="catalog-editor" aria-label="Catalog entry editor"></section>
-    </div>
-  </dialog>
-
-  <dialog id="final-dialog" class="dialog final-dialog" aria-labelledby="final-title">
-    <header class="dialog-head">
-      <div><h2 id="final-title">Finalize layout</h2><p id="final-project-name"></p></div>
-      <button class="icon-button" data-action="close-dialog" aria-label="Close finalization"><span data-icon="close"></span></button>
-    </header>
-    <div class="final-body" id="final-body"></div>
-    <div class="dialog-foot">
-      <button class="button" data-action="close-dialog">Back to layout</button>
-      <button class="button primary" data-action="export-pdf" id="export-pdf"><span data-icon="download"></span>Export layered PDF</button>
     </div>
   </dialog>
 

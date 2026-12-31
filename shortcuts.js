@@ -5,7 +5,7 @@
   const ORIGIN = ["pipe-origin", "fitting-origin"];
   const FITTING_PLACEMENT = ["fitting-origin", "fitting-connected"];
   const ROLL = [...FITTING_PLACEMENT, "fitting-selected"];
-  const PLACING = [FREE, ...ORIGIN, "pipe-connected", "fitting-connected"];
+  const PLACING = [FREE, ...ORIGIN, "pipe-connected", "fitting-connected", "attachment-connected"];
   const WORKSPACE = [...PLACING, "fitting-selected", "workspace"];
   const triggers = (entries, command) => entries.map(([id, label, defaultKey, value]) => ({ id, label, defaultKey, command, value }));
   const groups = [

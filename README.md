@@ -45,16 +45,15 @@ orientation.
 
 Open **Layers** beside the inspector's layout list to add, rename, show, hide,
 or delete layers. Pick a placement layer or assign one directly in a part's
-inspector. End attachments follow their fitting's layer unless you assign a
-layer in **Finalize**. Deleting a layer moves its contents to the default
-layer. Visibility controls the 3D editor, and the cut list counts the whole
-layout.
+inspector. Attachments can use their own layer or follow their host part.
+Deleting a layer moves its contents to the default layer. Visibility
+controls the 3D editor, and the cut list counts the whole layout.
 
 Select a placed pipe and choose **Colour** to open the 216-swatch hexagon.
 You can also enter three-digit hex using 0, 3, 6, 9, C or F per channel.
 Select the centre swatch for the default colour. Project backups retain
 layers, visibility, and pipe colours.
-Hold **Ctrl** or **Cmd** and click pipes or fittings to toggle them in the
+Hold **Ctrl** or **Cmd** and click components to toggle them in the
 selection. Choose a **Layer** in the inspector to move the selection together.
 **Change colour** applies to pipes in the selection. Undo restores a batch
 change in one step.
@@ -114,9 +113,8 @@ fitting roll shortcuts.
   resolve any collisions. A referenced port list
   follows the parent's ports. Choose **Custom** on the port list to add or remove
   ports. Copies from earlier files retain their saved values as custom fields.
-- **Threaded fittings** lists fittings and end attachments with a male or
-  female thread. The parts picker uses the same sections as the catalog.
-  Choosing an end attachment there opens **Finalize** for installation.
+- **Threaded fittings** lists fittings and attachments with a male or female
+  thread. The parts picker uses the same sections as the catalog.
 - The defaults are 20, 25, 32, 40, 50, and 63 mm diameters with 3 m stock.
   Starter fitting geometry and insertion depths are adjustable visual
   defaults. Port offsets are entered in whole millimeters. Proportional
@@ -133,10 +131,17 @@ fitting roll shortcuts.
   separate copy. The editor validates imports and catalog edits against live
   connections, stock limits, and referenced definitions.
 
-## Finalize
+## Place an attachment
 
-Choose **Finalize** to install compatible attachments, review open ports and
-the cut list, and export a PDF. The drawing includes isometric, top, front, and
+Choose a tap or other attachment from the parts picker. Select a compatible
+open port in the viewport or the **Connect at** list, choose its layer, and
+place it. Select a placed attachment in the viewport, the layout list, or
+its host's **Connections** to inspect it, move it to a layer, or remove it.
+
+## Export a PDF
+
+Choose **Export layered PDF** from the project menu. The exported report lists
+open ports and the cut list. The drawing includes isometric, top, front, and
 side views. A PDF reader with a Layers panel can toggle pipes, fittings,
 attachments, and dimensions. The component schedule includes fitting and
 attachment counts. Stock totals allocate one stock length for each planned

@@ -230,8 +230,8 @@
   function drawingPage(sheet, project, scene, report) {
     header(sheet, project, "Layout drawing");
     const figures = { Pipes: [], Fittings: [], Attachments: [] };
-    for (const item of scene.items.values()) figures[item.part.kind === "pipe" ? "Pipes" : "Fittings"].push({ item, tubes: M.tubesForItem(item) });
-    for (const attachment of scene.assigned.values()) figures.Attachments.push({ tubes: M.tubesForAttachment(attachment) });
+    const groups = { pipe: "Pipes", fitting: "Fittings", attachment: "Attachments" };
+    for (const item of scene.items.values()) figures[groups[item.part.kind]].push({ item, tubes: M.tubesForItem(item) });
     figure(sheet, figures, scene, [40, 84, 490, 367], "iso", "Isometric", true);
     for (const [index, [view, label]] of [["top", "Top"], ["front", "Front"], ["side", "Side"]].entries()) {
       figure(sheet, figures, scene, [543, 84 + index * 123, 259, 121], view, label, false);

@@ -291,7 +291,6 @@
       this.transformPivot = transformPivot;
       this.canvas.dataset.positioningAnchor = String(!!positioningAnchor);
       this.paths = [...scene.items.values()].map(item => ({ id: item.part.id, item, paths: M.tubesForItem(item) }));
-      this.attachments = [...scene.assigned.values()].map(item => ({ paths: M.tubesForAttachment(item) }));
       this.modelBounds = M.bounds(scene);
       if (this.needsFit || (!scene.items.size && preview)) this.fit();
       this.queue();
@@ -331,7 +330,7 @@
       this.center = lerp(minimum, maximum, 0.5);
       const camera = this.camera(1, 0, 0);
       const minimumXY = [Infinity, Infinity], maximumXY = [-Infinity, -Infinity];
-      const tubes = [...(this.preview?.repositioned || this.paths), ...this.attachments].flatMap(entry => entry.paths);
+      const tubes = (this.preview?.repositioned || this.paths).flatMap(entry => entry.paths);
       if (this.preview) tubes.push(...this.preview.paths);
       for (const anchor of this.anchors()) tubes.push({ points: [anchor.point, ...anchor.ports.map(port => port.point)], radius: 0 });
       const reference = tubes.length ? tubes : [{ points: [minimum, maximum, [maximum[0], minimum[1], 0], [minimum[0], maximum[1], 0]], radius: 30 }];
@@ -424,7 +423,7 @@
       }
       const faces = [];
       const model = this.preview?.repositioned || this.paths;
-      for (const entry of [...model, ...this.attachments]) {
+      for (const entry of model) {
         const selected = entry.id && (entry.id === this.selected || this.selectedParts?.has(entry.id));
         for (const tube of entry.paths) {
           if (selected && tube.points) {
@@ -629,8 +628,8 @@
       const theme = this.theme;
       const item = this.scene.items.get(this.selected);
       if (!item || this.placing || this.selectedParts?.size > 1 || this.width < 310) return;
-      const portA = item.ports[0].point;
-      const portB = item.ports.at(-1).point;
+      const portA = item.port?.point || item.ports[0].point;
+      const portB = item.port?.point || item.ports.at(-1).point;
       const [x1, y1] = camera.point(portA);
       const [x2, y2] = camera.point(portB);
       const x = (x1 + x2) / 2;
