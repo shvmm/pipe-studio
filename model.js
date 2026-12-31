@@ -33,7 +33,7 @@
     mixer: "Hot/cold mixer with shower", diverter: "4-way diverter", custom: "Custom junction",
   };
   const VALVES = {
-    mixer: "Wall-mounted mixer with an integral tap. The inlets are 150 mm apart and the shower outlet is 150 mm above their midpoint.",
+    mixer: "Wall-mounted mixer with an integral tap. All three male ports face the wall. The inlets are 150 mm apart and the shower outlet is 150 mm above their midpoint.",
     diverter: "The hot and cold inlets and straight spout form a tee. The push button selects the spout or raised shower outlet.",
   };
   const ATTACHMENT_SHAPES = { tap: "Tap", fixture: "Fixture" };
@@ -50,7 +50,8 @@
     "depthUnit", "depthValue"];
   const PROJECT = "plumbing-project";
   const SCHEMA = "plumbing-schema";
-  const VERSION = 5;
+  const VERSION = 6;
+  const LEGACY_VERSIONS = [1, 2, 3, 4, 5];
   const PORT_SEPARATOR = "/";
   const EPSILON = 1e-6;
   const IDENTITY_ROTATION = Object.freeze([0, 0, 0, 1]);
@@ -161,7 +162,7 @@
       case "mixer": return [
         fixed("hot", "Hot inlet", "-1,0,0", [0, -75, 0], "male"),
         fixed("cold", "Cold inlet", "-1,0,0", [0, 75, 0], "male"),
-        fixed("shower", "Shower outlet", "0,0,1", [0, 0, 150], "male", secondSize),
+        fixed("shower", "Shower outlet", "-1,0,0", [0, 0, 150], "male", secondSize),
       ];
       case "diverter": return [
         fixed("hot", "Hot inlet", "0,-1,0", [0, -45, 0], "female"),
@@ -398,8 +399,9 @@
   }
 
   function readSchema(schema) {
-    const legacy = schema?.type === SCHEMA && [1, 2, 3, 4].includes(schema.version);
+    const legacy = schema?.type === SCHEMA && LEGACY_VERSIONS.includes(schema.version);
     const legacyNames = legacy && schema.version < 4;
+    const addValves = legacy && schema.version < 5;
     if (legacy) {
       const legacyLengths = schema.version === 1;
       const legacyPorts = schema.version < 3;
@@ -436,7 +438,7 @@
       }
     }
     const maps = validateSchema(schema, legacyNames);
-    if (legacy) {
+    if (addValves) {
       const size = [...maps.pipes.values()].find(pipe => pipe.diameter === 20);
       for (const shape of Object.keys(VALVES)) {
         if (!size || schema.fittings.length >= 2500 || maps.fittings.has("fitting-" + shape)) continue;
@@ -444,11 +446,22 @@
         schema.fittings.push(valveDefinition(shape, size.id, name));
       }
     }
+    if (legacy) {
+      const mixer = schema.fittings.find(entry => entry.id === "fitting-mixer" && entry.shape === "mixer" && !entry.parentId);
+      const defaults = templatePorts("mixer", "");
+      const shower = mixer?.ports.find(port => port.id === "shower");
+      // Update the old wall layout while allowing modified port geometry to keep its pose.
+      if (shower?.direction === "0,0,1" && defaults.every(expected => {
+        const port = mixer.ports.find(candidate => candidate.id === expected.id);
+        return port?.connection === expected.connection && (port === shower || port.direction === expected.direction) &&
+          port.position.unit === "mm" && port.position.coordinates.every((value, axis) => value === expected.position.coordinates[axis]);
+      })) shower.direction = defaults.find(port => port.id === "shower").direction;
+    }
     return schema;
   }
 
   function readProject(project) {
-    if (project?.type !== PROJECT || ![1, 2, 3, 4].includes(project.version)) {
+    if (project?.type !== PROJECT || !LEGACY_VERSIONS.includes(project.version)) {
       resolve(project);
       return project;
     }
@@ -873,13 +886,15 @@
 
     const hotBody = add(hot.point, depth);
     const coldBody = add(cold.point, depth);
+    const showerBody = dot(shower.vector, forward) < -1 + EPSILON ?
+      body([hub, add(shower.point, depth), shower.point], modelRadius(shower.diameter, 0.56)) : outlet(shower);
     const tapBend = add(hub, mul(forward, roundMm(size * 1.85)));
     const tapMouth = sub(tapBend, mul(up, roundMm(size * 0.73)));
     const handle = add(hub, mul(up, roundMm(size * 1.05)));
     const handleTop = add(handle, mul(up, roundMm(size * 0.24)));
     return [
       body([hot.point, hotBody], valve), body([hotBody, coldBody], valve), body([coldBody, cold.point], valve),
-      outlet(shower), body([hub, tapBend, tapMouth], modelRadius(size, 0.57)),
+      showerBody, body([hub, tapBend, tapMouth], modelRadius(size, 0.57)),
       body([hub, handle], modelRadius(size, 0.42)), control(handle, handleTop, modelRadius(size, 0.72)), ...extraPorts,
     ];
   }

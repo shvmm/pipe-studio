@@ -121,7 +121,9 @@ to cycle to the next distinct roll or **Shift+R** to cycle back. **Q** and
   A socket accepts a matching bare pipe end. Male and female threads mate at
   the same diameter. Use a pipe segment wherever the layout needs a plain end.
 - **Hot/cold mixer with shower** has two male inlets 150 mm apart, a male
-  shower outlet 150 mm above their midpoint, and an integral tap.
+  shower outlet 150 mm above their midpoint, and an integral tap. All three
+  threaded ports face the wall on the same plane and fit matching female
+  threaded elbows.
   **4-way diverter** has female hot and cold inlets, male shower and spout
   outlets, and a modeled push button at the outlet junction. The inlets and
   straight spout form a tee below the raised shower branch. Both use Ø20 mm
