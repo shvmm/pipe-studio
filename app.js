@@ -769,6 +769,18 @@
       '<div class="property"><dt>' + html(label) + "</dt><dd>" + html(value) + "</dd></div>").join("") + "</dl>";
   }
 
+  function pipeFittingMeasurement(item) {
+    const { start, end, distance } = M.pipeFittingDistance(item, scene.links);
+    const label = "Fitting centre to centre";
+    const endpoints = distance === null ? "" : start.label + " to " + end.label;
+    const missing = [start, end].filter(fitting => fitting && !fitting.axisCenter).map(fitting => fitting.label);
+    const note = distance !== null ? "" : !start || !end ? "Connect a fitting at both ends to measure centre to centre." :
+      "A unique port-axis intersection is required at " + missing.join(" and ") + ".";
+    return '<dl class="property-list"><div class="property"><dt>' + label + '</dt><dd title="' + html(endpoints) +
+      '">' + (distance === null ? "—" : html(M.mm(distance))) + "</dd></div></dl>" +
+      (note ? '<p class="note">' + html(note) + "</p>" : "");
+  }
+
   function renderSelected(item) {
     const { part, entity } = item;
     const pipe = part.kind === "pipe";
@@ -782,9 +794,11 @@
       action("transform", "Transform", "transform", "small transform-entry") +
       "</div>" +
       (pipe ? '<section class="inspector-block"><h3>Pipe lengths</h3><div class="field-row">' +
-        field("Exposed", boxNumber("span", item.span, "mm", 'min="1" data-edit-length="span"')) +
+        field("Exposed length", boxNumber("span", item.span, "mm", 'min="1" data-edit-length="span"')) +
         field("Cut length", boxNumber("cut", item.cut, "mm", 'min="1" data-edit-length="cut"')) +
-        '</div><p class="note">Cut length includes both socket insertions.</p><div id="selection-error" class="field-error" role="alert" hidden></div></section>' : "") +
+        '</div><p class="note">Exposed length is cut length minus both insertion depths.</p>' +
+        '<div id="pipe-fitting-measurement" class="pipe-fitting-measurement" aria-live="polite">' + pipeFittingMeasurement(item) +
+        '</div><div id="selection-error" class="field-error" role="alert" hidden></div></section>' : "") +
       '<section class="inspector-block"><h3>' + (pipe ? "Specifications" : "Port sizes and depths") + "</h3>" + properties + "</section>" +
       '<section class="inspector-block"><h3>Connections</h3>' + portRows(item) +
       (active ? '<p class="note">Choose a part to place at ' + html(active.name) + ".</p>" : "") + "</section>" +
@@ -1677,6 +1691,7 @@
       replace(next, null, M.resolve(next), true);
       const updated = scene.items.get(selected);
       for (const field of document.querySelectorAll("[data-edit-length]")) field.value = updated[field.dataset.editLength];
+      $("#pipe-fitting-measurement").innerHTML = pipeFittingMeasurement(updated);
       $("#selection-error").hidden = true;
     } catch (error) {
       input.value = item[input.dataset.editLength];

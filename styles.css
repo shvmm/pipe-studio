@@ -320,6 +320,7 @@ svg { display: block; width: 100%; height: 100%; }
 .warning { color: var(--warning); }
 .field-error { color: var(--danger); border: 1px solid var(--danger-outline); background: var(--danger-bg); font-size: .83rem; line-height: 1.5; border-radius: 6px; padding: 8px 10px; margin-top: 9px; overflow-wrap: anywhere; }
 .property-list { display: grid; gap: 8px; margin: 0; }
+.pipe-fitting-measurement { margin-top: 10px; }
 .property { display: flex; justify-content: space-between; align-items: baseline; gap: 9px; font-size: .84rem; }
 .property dt { color: var(--muted); }
 .property dd { margin: 0; text-align: right; color: var(--text); font-family: var(--mono); font-size: .82rem; }

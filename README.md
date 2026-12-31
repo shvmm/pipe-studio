@@ -18,6 +18,9 @@ Open `index.html` from this folder in a browser, or run `node preview.cjs` and o
 5. Select placed parts to edit their lengths. The most recently edited length
    drives socket-depth recalculation. Connected downstream parts move with
    their ports.
+   The pipe inspector shows its exposed length and the distance between the
+   connected fitting centres. Each centre requires a unique intersection of
+   the fitting's port axes.
 
 Drag to orbit, right-drag or Shift-drag to pan, and scroll or pinch to zoom.
 Use the camera presets for isometric, top, front, and side views.

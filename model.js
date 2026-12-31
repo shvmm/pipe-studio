@@ -423,6 +423,25 @@
     });
   }
 
+  function fittingAxisCenter(ports) {
+    const [first, ...rest] = ports;
+    for (const port of rest) {
+      const normal = cross(first.vector, port.vector);
+      const denominator = dot(normal, normal);
+      if (denominator < EPSILON ** 2) continue;
+
+      // Two nonparallel port axes determine a candidate. Check concurrence in 3D.
+      const alongFirst = dot(cross(sub(port.point, first.point), port.vector), normal) / denominator;
+      const point = add(first.point, mul(first.vector, alongFirst));
+      const concurrent = ports.every(({ point: mouth, vector }) => {
+        const tolerance = Math.max(EPSILON, 16 * Number.EPSILON * (length(point) + length(mouth)));
+        return length(cross(sub(point, mouth), vector)) <= tolerance;
+      });
+      return concurrent ? point : null;
+    }
+    return null;
+  }
+
   function orientFitting(item, anchor, axis) {
     const inlet = item.ports.find(port => port.id === item.part.inlet);
     const rotate = rotation(mul(inlet.vector, -1), axis, item.part.roll);
@@ -473,6 +492,7 @@
       const localRotation = item.rotate;
       item.rotate = vector => rotate(localRotation(vector));
       item.center = move(item.center);
+      if (item.axisCenter) item.axisCenter = move(item.axisCenter);
     }
   }
 
@@ -582,7 +602,9 @@
         start.vector = mul(axis, -1);
         end.vector = axis;
       } else {
+        const axisCenter = fittingAxisCenter(item.ports);
         orientFitting(item, anchor, axis);
+        item.axisCenter = axisCenter ? add(item.center, item.rotate(axisCenter)) : null;
       }
     }
     // Build socket connections in the run's original frame before rotating the assembly.
@@ -596,6 +618,12 @@
     const starts = [...ports.values()].filter(port => port.anchor && !links.has(port.key));
     const targets = [...(originAvailable ? [ORIGIN] : []), ...starts, ...open];
     return { items, ports, links, assigned, open, targets, anchors: startAnchors, originAvailable, maps };
+  }
+
+  function pipeFittingDistance(pipe, links) {
+    const [start, end] = pipe.ports.map(port => links.get(port.key)?.item);
+    const distance = start?.axisCenter && end?.axisCenter ? length(sub(end.axisCenter, start.axisCenter)) : null;
+    return { start, end, distance };
   }
 
   function transformProject(project, scene, partId, { scope, position, rotation }) {
@@ -878,7 +906,7 @@
     CATALOG_FIELDS, PORT_FIELDS, PORT_OFFSETS, catalogEntity, catalogPortValue, referencedName,
     IDENTITY_ROTATION, rotateStep, transformProject,
     id, clone, key, anchorKey, mountKey, number, mm, roundMm, positionMm, templatePorts, starterSchema, blankProject, exampleProject, compatible, resolveAnchor,
-    readSchema, readProject, portPositionMm, portDepthMm, validateSchema, resolve, report, references, branchIds,
+    readSchema, readProject, portPositionMm, portDepthMm, validateSchema, resolve, report, references, branchIds, pipeFittingDistance,
     tubesForItem, tubesForAttachment, fittingOrientations, fittingPortGroups, bounds, pipeClearances,
   };
 })();
