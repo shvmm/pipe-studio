@@ -297,7 +297,7 @@
       [...report.fittings.map(({ entity, count }) => [short(entity.name, 72), "Fitting", count]),
         ...report.attachments.map(({ entity, count }) => [short(entity.name, 72), "Attachment", count])]);
     section("Open ports and clearance warnings", [], [48], [
-      ...scene.open.map(port => [short(port.item.label + " · " + port.name + " · " + (M.CONNECTIONS[port.connection] || "Pipe end") +
+      ...scene.open.map(port => [short(port.item.label + " · " + port.name + " · " + M.connectionLabel(port.connection) +
         " · Ø" + M.mm(port.diameter), 105)]),
       ...M.pipeClearances(scene).map(warning => [warning]),
     ]);

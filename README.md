@@ -97,9 +97,9 @@ it. The browser saves your assignments. While positioning an anchor or
 transforming a part, A, Q, and W increase X, Y, and Z. D, E, and S decrease
 them. Tap Shift on its own to switch between 1 mm and 10 mm steps. The
 inspector shows the active step. Keep focus outside the input fields to use
-the movement keys. While placing a fitting, press **R** to cycle to the next
-distinct roll or **Shift+R** to cycle back. **Q** and **E** remain the general
-fitting roll shortcuts.
+the movement keys. While placing a fitting or with one selected, press **R**
+to cycle to the next distinct roll or **Shift+R** to cycle back. **Q** and
+**E** are also available.
 
 ## Catalog and files
 
@@ -115,6 +115,17 @@ fitting roll shortcuts.
   ports. Copies from earlier files retain their saved values as custom fields.
 - **Threaded fittings** lists fittings and attachments with a male or female
   thread. The parts picker uses the same sections as the catalog.
+- Catalog connections are **Socket**, **Male thread**, and **Female thread**.
+  A socket accepts a matching bare pipe end. Male and female threads mate at
+  the same diameter. A spigot is a plain, unthreaded insert that fits into a
+  socket. Saved spigots appear as **Legacy plain insert** and retain their
+  original compatibility.
+- **Hot/cold mixer with shower** has two male inlets 150 mm apart, a male
+  shower outlet 150 mm above their midpoint, and an integral tap.
+  **4-way diverter** has female hot and cold inlets, male shower and spout
+  outlets, and a modeled push button at the outlet junction. Both use Ø20 mm
+  ports by default. Older catalogs with a Ø20 mm pipe size receive both entries
+  on import.
 - The defaults are 20, 25, 32, 40, 50, and 63 mm diameters with 3 m stock.
   Starter fitting geometry and insertion depths are adjustable visual
   defaults. Port offsets are entered in whole millimeters. Proportional

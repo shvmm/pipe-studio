@@ -3,8 +3,7 @@
 
   const FREE = "free";
   const ORIGIN = ["pipe-origin", "fitting-origin"];
-  const FITTING_PLACEMENT = ["fitting-origin", "fitting-connected"];
-  const ROLL = [...FITTING_PLACEMENT, "fitting-selected"];
+  const ROLL = ["fitting-origin", "fitting-connected", "fitting-selected"];
   const PLACING = [FREE, ...ORIGIN, "pipe-connected", "fitting-connected", "attachment-connected"];
   const WORKSPACE = [...PLACING, "fitting-selected", "workspace"];
   const triggers = (entries, command) => entries.map(([id, label, defaultKey, value]) => ({ id, label, defaultKey, command, value }));
@@ -35,10 +34,10 @@
       entries: triggers([["roll-negative", "Previous fitting orientation", "q", -1], ["roll-positive", "Next fitting orientation", "e", 1]], "roll"),
     },
     {
-      id: "placement-roll", label: "Fitting roll while placing", modes: FITTING_PLACEMENT,
+      id: "placement-roll", label: "Fitting roll (alternate)", modes: ROLL,
       entries: triggers([
-        ["placement-roll-negative", "Previous orientation while placing", "Shift+r", -1],
-        ["placement-roll-positive", "Next orientation while placing", "r", 1],
+        ["placement-roll-negative", "Previous fitting orientation (alternate)", "Shift+r", -1],
+        ["placement-roll-positive", "Next fitting orientation (alternate)", "r", 1],
       ], "roll"),
     },
     {

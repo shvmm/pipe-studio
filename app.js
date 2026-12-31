@@ -55,6 +55,8 @@
     crossover: '<path d="M2 17h5c2 0 3-5 5-5s3 5 5 5h5M2 12h4c2 0 3-5 6-5s4 5 6 5h4M5 12v5m14-5v5"/>',
     cap: '<path d="M5 8h4V6h6a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H9v-2H5zM9 8v8"/>',
     threaded: '<path d="M4 19h12V4h-6v9H4zM7 13v6m3-12h6m-6 3h6"/>',
+    mixer: '<path d="M3 12v7m18-7v7M3 15h18M12 15V5m-3 0h6m-8 10v4h3m2-4h4v3"/>',
+    diverter: '<path d="M3 9v6m18-6v6M3 12h6m6 0h6m-9-9v6m0 6v6m-3-18h6m-6 18h6"/><circle cx="12" cy="12" r="3"/>',
     custom: '<path d="M6 4v6h6v10m0-10 6-6m-6 6h8"/>',
     tap: '<path d="M5 11h8a5 5 0 0 1 5 5v2h-4v-2a1 1 0 0 0-1-1H5zm6 0V6M8 6h6M4 10v6"/>',
     fixture: '<rect x="7" y="7" width="10" height="10" rx="3"/><path d="M12 3v4m0 10v4"/>',
@@ -269,7 +271,7 @@
   }
 
   function connectionName(port) {
-    return M.CONNECTIONS[port.connection] || "Pipe end";
+    return M.connectionLabel(port.connection);
   }
 
   function attachmentMatches(entity, port) {
@@ -797,7 +799,7 @@
     const shape = pipe ? "pipe" : item.shape;
     let subtitle = pipe ? M.mm(item.stock) + " stock" : fitting
       ? [...new Set(item.ports.map(port => "Ø" + M.number(scene.maps.pipes.get(port.pipeId).diameter)))].join(" / ") + " mm · " + plural(item.ports.length, "port")
-      : M.CONNECTIONS[item.connection] + " · Ø" + M.number(scene.maps.pipes.get(item.pipeId).diameter) + " mm";
+      : connectionName(item) + " · Ø" + M.number(scene.maps.pipes.get(item.pipeId).diameter) + " mm";
     if (pipe && item.parentId) subtitle += " · Fork";
     return '<button class="part-card" aria-pressed="' + active + '" ' + attributes + ">" +
       iconBox(shape, entityTone(type, item)) +
@@ -898,7 +900,7 @@
       return '<div class="inspector-card">' + entityHeading(entity, entity.shape, "Attachment", item.label, "attachment-type") +
         (entity.description ? '<p class="note">' + html(entity.description) + "</p>" : "") +
         layerField(part.layerId || "", 'data-part-layer', "Host part’s layer") + '</div><section class="inspector-block"><h3>Connection</h3>' +
-        props([["Mounted at", portName(item.port)], ["Connection", M.CONNECTIONS[entity.connection]], ["Size", "Ø" + M.mm(item.diameter)],
+        props([["Mounted at", portName(item.port)], ["Connection", connectionName(entity)], ["Size", "Ø" + M.mm(item.diameter)],
           ["Port position", portCoordinates(item.port)]]) + "</section>" +
         '<div class="footer-actions">' + action("select-part", "Select host part", "port", "small", 'data-id="' + html(part.partId) + '"') +
         action("edit-definition", "Catalog entry", "edit", "small") +
@@ -1244,6 +1246,12 @@
       option(pipe.id, pipe.name + " · " + M.mm(pipe.stock) + " stock", selectedId)).join("") : option("", "Add a pipe size first");
   }
 
+  function connectionOptions(selected) {
+    const legacy = Object.hasOwn(M.CONNECTIONS, selected) ? "" :
+      '<option value="' + html(selected) + '" selected disabled>' + html(M.connectionLabel(selected)) + "</option>";
+    return legacy + options(Object.entries(M.CONNECTIONS), selected);
+  }
+
   function attachmentOptions(port) {
     const diameter = scene.maps.pipes.get(port.pipeId)?.diameter;
     return [...scene.maps.attachments.values()]
@@ -1292,13 +1300,13 @@
         '" min="0" value="' + html(port.depth.value) + '">')) + '</div><p class="note depth-preview" data-depth-preview>Effective insertion ' +
       html(M.mm(depthInMm)) + ".</p>";
     return '<details class="catalog-port catalog-disclosure" name="fitting-ports" data-port="' + html(port.id) + '"' + (open ? " open" : "") + '><summary>' +
-      icon("port") + "<strong>" + html(port.name) + "</strong><small>" + html(M.CONNECTIONS[port.connection] + (pipe ? " · Ø" + M.number(pipe.diameter) : "")) +
+      icon("port") + "<strong>" + html(port.name) + "</strong><small>" + html(connectionName(port) + (pipe ? " · Ø" + M.number(pipe.diameter) : "")) +
       "</small>" + icon("chevron") + "</summary>" +
       '<div class="port-fields"><div class="field-row">' +
       source("Port name", "name", field("Port name", textInput(prefix + "name", port.name, 42))) +
       (catalog.portGroups ? "" : source("Pipe size", "pipeId", select("Pipe size", "pipe", pipeOptions(port.pipeId), canSize ? 'data-reload-port="true"' : "disabled"))) + "</div>" +
       '<div class="field-row">' + source("Connection", "connection", select("Connection", "connection",
-        options(Object.entries(M.CONNECTIONS), port.connection), 'data-reload-port="true"')) +
+        connectionOptions(port.connection), 'data-reload-port="true"')) +
       source("Outward direction", "direction", select("Outward direction", "direction", directionOptions(port.direction))) + "</div>" +
       source("Suggested attachment", "suggestedAttachmentId", select("Suggested attachment", "attachment",
         option("", "None", port.suggestedAttachmentId || "") + attachmentOptions(port))) +
@@ -1408,7 +1416,7 @@
     } else if (type === "attachments") {
       fields = '<div class="field-row">' +
         valueField("Pipe size", "pipeId", '<select name="pipe">' + pipeOptions(entry.pipeId) + "</select>") +
-        valueField("Connection", "connection", '<select name="connection">' + options(Object.entries(M.CONNECTIONS), entry.connection) + "</select>") + "</div>" +
+        valueField("Connection", "connection", '<select name="connection">' + connectionOptions(entry.connection) + "</select>") + "</div>" +
         valueField("Shape", "shape", '<select name="shape">' + options(Object.entries(M.ATTACHMENT_SHAPES), entry.shape) + "</select>");
     } else {
       const expanded = new Set(openPorts || []);
@@ -1459,7 +1467,7 @@
     } else {
       const pipeId = project.schema.pipes[0]?.id || "";
       if (type === "pipes") fresh = { ...identity, diameter: 20, stock: 3000 };
-      else if (type === "attachments") fresh = { ...identity, pipeId, shape: "tap", connection: catalog.tab === "threaded" ? "male" : "spigot" };
+      else if (type === "attachments") fresh = { ...identity, pipeId, shape: "tap", connection: catalog.tab === "threaded" ? "male" : "socket" };
       else if (catalog.tab === "threaded") fresh = { ...identity, shape: "threaded", category: "specialized", ports: M.templatePorts("threaded", pipeId) };
       else fresh = { ...identity, shape: "coupler", category: "fundamental", ports: M.templatePorts("coupler", pipeId) };
     }

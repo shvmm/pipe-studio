@@ -26,10 +26,16 @@
     vector: unit(vector),
   }));
   const DIRECTION = Object.fromEntries(DIRECTIONS.map(dir => [dir.key, dir]));
-  const CONNECTIONS = { socket: "Socket", spigot: "Spigot", female: "Female thread", male: "Male thread" };
+  const CONNECTIONS = { socket: "Socket", male: "Male thread", female: "Female thread" };
+  const LEGACY_INSERT = "spigot";
   const SHAPES = {
     coupler: "Coupler", elbow45: "45° elbow", elbow90: "90° elbow", tee: "Tee", cross: "Cross",
-    reducer: "Reducer", bend: "90° bend", crossover: "Crossover", cap: "Cap", threaded: "Threaded elbow", custom: "Custom junction",
+    reducer: "Reducer", bend: "90° bend", crossover: "Crossover", cap: "Cap", threaded: "Threaded elbow",
+    mixer: "Hot/cold mixer with shower", diverter: "4-way diverter", custom: "Custom junction",
+  };
+  const VALVES = {
+    mixer: "Wall-mounted mixer with an integral tap. The inlets are 150 mm apart and the shower outlet is 150 mm above their midpoint.",
+    diverter: "Hot and cold inlets meet at a tee. The push button selects the shower or spout outlet.",
   };
   const ATTACHMENT_SHAPES = { tap: "Tap", fixture: "Fixture" };
   const ORIGIN = { key: "origin", point: [0, 0, 0], name: "Origin" };
@@ -45,7 +51,7 @@
     "depthUnit", "depthValue"];
   const PROJECT = "plumbing-project";
   const SCHEMA = "plumbing-schema";
-  const VERSION = 4;
+  const VERSION = 5;
   const PORT_SEPARATOR = "/";
   const EPSILON = 1e-6;
   const IDENTITY_ROTATION = Object.freeze([0, 0, 0, 1]);
@@ -72,6 +78,8 @@
   const positionMm = value => Number.isInteger(value) && Math.abs(value) <= 1e7;
   const has = (object, property) => Object.hasOwn(object, property);
   const must = (condition, message) => { if (!condition) throw new Error(message); };
+  const validConnection = connection => has(CONNECTIONS, connection) || connection === LEGACY_INSERT;
+  const connectionLabel = connection => connection === LEGACY_INSERT ? "Legacy plain insert" : CONNECTIONS[connection] || "Pipe end";
 
   function basis(axis) {
     const reference = Math.abs(axis[2]) > 0.99 ? [0, 1, 0] : [0, 0, 1];
@@ -134,6 +142,10 @@
       portDefinition("out", "Outlet", secondSize, direction, [x, y, 0], connection),
     ];
     const branch = (portId, label, sign) => portDefinition(portId, label, secondSize, "0," + sign + ",0", [0, 1.55 * sign, 0]);
+    const fixed = (id, name, direction, coordinates, connection, size = pipeId) => ({
+      ...portDefinition(id, name, size, direction, coordinates, connection),
+      position: { unit: "mm", coordinates },
+    });
     switch (shape) {
       case "elbow45": return elbow(1.4, 0.99, 0.99, "1,1,0");
       case "elbow90": return elbow(1.45, 0, 1.45);
@@ -148,8 +160,23 @@
         if (tapId) ports[1].suggestedAttachmentId = tapId;
         return ports;
       }
+      case "mixer": return [
+        fixed("hot", "Hot inlet", "-1,0,0", [0, -75, 0], "male"),
+        fixed("cold", "Cold inlet", "-1,0,0", [0, 75, 0], "male"),
+        fixed("shower", "Shower outlet", "0,0,1", [0, 0, 150], "male", secondSize),
+      ];
+      case "diverter": return [
+        fixed("hot", "Hot inlet", "0,-1,0", [0, -45, 0], "female"),
+        fixed("cold", "Cold inlet", "0,1,0", [0, 45, 0], "female"),
+        fixed("shower", "Shower outlet", "0,0,1", [0, 0, 75], "male", secondSize),
+        fixed("spout", "Spout outlet", "0,0,-1", [0, 0, -75], "male", secondSize),
+      ];
       default: return straight();
     }
+  }
+
+  function valveDefinition(shape, pipeId, name = SHAPES[shape]) {
+    return { id: "fitting-" + shape, name, description: VALVES[shape], category: "specialized", shape, ports: templatePorts(shape, pipeId) };
   }
 
   function starterSchema() {
@@ -157,6 +184,7 @@
     const pipes = diameters.map(diameter => ({ id: "pipe-" + diameter, name: "Ø" + diameter + " mm pipe", diameter, stock: 3000, description: "" }));
     const shapes = Object.keys(SHAPES).filter(shape => shape !== "custom");
     const fittings = shapes.map(shape => {
+      if (has(VALVES, shape)) return valveDefinition(shape, "pipe-20");
       const threaded = shape === "threaded";
       const firstSize = threaded ? "pipe-20" : "pipe-32";
       const secondSize = shape === "reducer" ? "pipe-20" : firstSize;
@@ -204,8 +232,10 @@
 
   function compatible(first, second) {
     if (first.diameter !== second.diameter) return false;
-    return (first.connection === "socket" && ["pipe", "spigot"].includes(second.connection)) ||
-      (second.connection === "socket" && ["pipe", "spigot"].includes(first.connection)) ||
+    // Saved catalogs may still have a plain insert, which mates like a bare pipe end.
+    const plainEnd = connection => connection === "pipe" || connection === LEGACY_INSERT;
+    return (first.connection === "socket" && plainEnd(second.connection)) ||
+      (second.connection === "socket" && plainEnd(first.connection)) ||
       (first.connection === "male" && second.connection === "female") ||
       (second.connection === "male" && first.connection === "female");
   }
@@ -335,7 +365,7 @@
       must(positiveMm(pipe.diameter) && positiveMm(pipe.stock), pipe.name + " needs a diameter and stock length in positive whole millimeters.");
     }
     for (const attachment of maps.attachments.values()) {
-      must(maps.pipes.has(attachment.pipeId) && has(CONNECTIONS, attachment.connection) && has(ATTACHMENT_SHAPES, attachment.shape),
+      must(maps.pipes.has(attachment.pipeId) && validConnection(attachment.connection) && has(ATTACHMENT_SHAPES, attachment.shape),
         attachment.name + " needs a valid pipe size, connection and shape.");
     }
     for (const fitting of maps.fittings.values()) {
@@ -345,7 +375,7 @@
       for (const port of fitting.ports) {
         const label = fitting.name + " · " + (port?.name || "port");
         must(port && isId(port.id) && !portIds.has(port.id) && isText(port.name, 42), label + " needs a unique port ID and name.");
-        must(maps.pipes.has(port.pipeId) && has(DIRECTION, port.direction) && has(CONNECTIONS, port.connection), label + " has an invalid size, direction or connection.");
+        must(maps.pipes.has(port.pipeId) && has(DIRECTION, port.direction) && validConnection(port.connection), label + " has an invalid size, direction or connection.");
         const position = port.position;
         must(position && ["mm", "diameters"].includes(position.unit) && Array.isArray(position.coordinates) &&
           position.coordinates.length === 3 && position.coordinates.every(v => Number.isFinite(v) && Math.abs(v) <= 1e5 &&
@@ -372,7 +402,8 @@
   }
 
   function readSchema(schema) {
-    const legacy = schema?.type === SCHEMA && [1, 2, 3].includes(schema.version);
+    const legacy = schema?.type === SCHEMA && [1, 2, 3, 4].includes(schema.version);
+    const legacyNames = legacy && schema.version < 4;
     if (legacy) {
       const legacyLengths = schema.version === 1;
       const legacyPorts = schema.version < 3;
@@ -408,12 +439,20 @@
         });
       }
     }
-    validateSchema(schema, legacy);
+    const maps = validateSchema(schema, legacyNames);
+    if (legacy) {
+      const size = [...maps.pipes.values()].find(pipe => pipe.diameter === 20);
+      for (const shape of Object.keys(VALVES)) {
+        if (!size || schema.fittings.length >= 2500 || maps.fittings.has("fitting-" + shape)) continue;
+        const name = availableCatalogName(SHAPES[shape], maps.catalogNames);
+        schema.fittings.push(valveDefinition(shape, size.id, name));
+      }
+    }
     return schema;
   }
 
   function readProject(project) {
-    if (project?.type !== PROJECT || ![1, 2, 3].includes(project.version)) {
+    if (project?.type !== PROJECT || ![1, 2, 3, 4].includes(project.version)) {
       resolve(project);
       return project;
     }
@@ -807,6 +846,47 @@
   // Tube diameters are whole millimeters. Rendering a diameter uses half its width on each side.
   const modelRadius = (diameter, radiusRatio) => Math.max(1, roundMm(diameter * radiusRatio * 2)) / 2;
 
+  function valveBody(item, body, size) {
+    const { entity, ports, rotate } = item;
+    const [hot, cold, shower, spout] = ["hot", "cold", "shower", "spout"].map(id => ports.find(port => port.id === id));
+    if (!hot || !cold || !shower || (entity.shape === "diverter" && !spout)) return null;
+
+    const middle = lerp(hot.point, cold.point, 0.5);
+    const forward = rotate([1, 0, 0]);
+    const up = rotate([0, 0, 1]);
+    const depth = mul(forward, roundMm(size * 1.55));
+    const hub = add(middle, depth);
+    const valve = modelRadius(size, 0.82);
+    const outlet = port => {
+      const neck = sub(port.point, mul(port.vector, roundMm(port.diameter * 0.65)));
+      return body([hub, add(neck, depth), neck, port.point], modelRadius(port.diameter, 0.56));
+    };
+    const control = (start, end, radius) => ({ points: [start, end], radius, style: "thread" });
+    const extraPorts = ports.filter(port => ![hot, cold, shower, entity.shape === "diverter" ? spout : null].includes(port))
+      .map(port => body([port.point, hub], modelRadius(port.diameter, 0.63)));
+
+    if (entity.shape === "diverter") {
+      const stem = add(hub, mul(forward, roundMm(size * 0.56)));
+      const button = add(stem, mul(forward, roundMm(size * 0.25)));
+      return [
+        body([hot.point, middle, cold.point], valve), body([middle, stem], valve),
+        outlet(shower), outlet(spout), control(stem, button, modelRadius(size, 1)), ...extraPorts,
+      ];
+    }
+
+    const hotBody = add(hot.point, depth);
+    const coldBody = add(cold.point, depth);
+    const tapBend = add(hub, mul(forward, roundMm(size * 1.85)));
+    const tapMouth = sub(tapBend, mul(up, roundMm(size * 0.73)));
+    const handle = add(hub, mul(up, roundMm(size * 1.05)));
+    const handleTop = add(handle, mul(up, roundMm(size * 0.24)));
+    return [
+      body([hot.point, hotBody], valve), body([hotBody, coldBody], valve), body([coldBody, cold.point], valve),
+      outlet(shower), body([hub, tapBend, tapMouth], modelRadius(size, 0.57)),
+      body([hub, handle], modelRadius(size, 0.42)), control(handle, handleTop, modelRadius(size, 0.72)), ...extraPorts,
+    ];
+  }
+
   function tubesForItem(item) {
     if (item.part.kind === "attachment") return tubesForAttachment(item);
     if (item.part.kind === "pipe") {
@@ -818,7 +898,10 @@
     const body = (points, radius, endRadius = radius) => ({ points, radius, endRadius, style: "fitting" });
     const segments = [];
     const shape = entity.shape;
-    if (["coupler", "reducer"].includes(shape) && second) {
+    const valve = has(VALVES, shape) && valveBody(item, body, maxSize);
+    if (valve) {
+      segments.push(...valve);
+    } else if (["coupler", "reducer"].includes(shape) && second) {
       segments.push(body([first.point, second.point], modelRadius(first.diameter, 0.62), modelRadius(second.diameter, 0.62)));
     } else if (shape === "bend" && second) {
       const tangency = roundMm(length(sub(first.point, second.point)) * 0.39052);
@@ -885,7 +968,7 @@
       const definition = item.entity.ports[index];
       return JSON.stringify([
         port.id === item.part.inlet, connectedPorts?.has(port.id) ? port.id : "",
-        port.name === defaultNames.get(port.id) ? "" : port.name,
+        has(VALVES, item.entity.shape) ? port.id : port.name === defaultNames.get(port.id) ? "" : port.name,
         port.pipeId, port.connection, definition.depth.unit, definition.depth.value,
         definition.position.unit, port.suggestedAttachmentId || "", pointSignature(port.point), pointSignature(port.vector),
       ]);
@@ -1003,7 +1086,7 @@
   }
 
   globalThis.Pipework = {
-    math, DIRECTIONS, DIRECTION, ORIGIN_DIRECTION, CONNECTIONS, SHAPES, ATTACHMENT_SHAPES, ORIGIN, TYPES, PROJECT, SCHEMA,
+    math, DIRECTIONS, DIRECTION, ORIGIN_DIRECTION, CONNECTIONS, connectionLabel, SHAPES, ATTACHMENT_SHAPES, ORIGIN, TYPES, PROJECT, SCHEMA,
     CATALOG_FIELDS, PORT_FIELDS, PORT_OFFSETS, catalogEntity, catalogPortValue, catalogNameKey, availableCatalogName,
     IDENTITY_ROTATION, rotateStep, transformProject, DEFAULT_LAYER, COLOUR_DIGITS, isPipeColour, visibleScene,
     id, clone, key, anchorKey, mountKey, number, mm, roundMm, positionMm, templatePorts, starterSchema, blankProject, exampleProject, compatible, resolveAnchor,
