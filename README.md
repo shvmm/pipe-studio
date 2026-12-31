@@ -82,6 +82,8 @@ assignments and also starts with Q and E.
   that entry. Linked names use a suffix to stay unique. A referenced port list
   follows the parent's ports. Choose **Custom** on the port list to add or remove
   ports. Copies from earlier files retain their saved values as custom fields.
+- **Threaded fittings** lists fittings and end attachments with a male or
+  female thread. You can create either kind of entry there.
 - The defaults are 20, 25, 32, 40, 50, and 63 mm diameters with 3 m stock.
   Starter fitting geometry and insertion depths are adjustable visual
   defaults. Port offsets are entered in whole millimeters. Proportional

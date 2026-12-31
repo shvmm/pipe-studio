@@ -127,7 +127,7 @@
       <div class="segments" id="catalog-tabs" aria-label="Catalog type">
         <button data-action="catalog-tab" data-tab="pipes"><span data-icon="pipe"></span>Pipes</button>
         <button data-action="catalog-tab" data-tab="fittings"><span data-icon="tee"></span>Fittings</button>
-        <button data-action="catalog-tab" data-tab="attachments"><span data-icon="tap"></span>Attachments</button>
+        <button data-action="catalog-tab" data-tab="threaded"><span data-icon="tap"></span>Threaded fittings</button>
       </div>
       <div class="catalog-file-actions">
         <button class="button small" data-action="import-schema" title="Import catalog schema"><span data-icon="upload"></span>Import schema</button>
@@ -142,6 +142,7 @@
         <div class="catalog-index-content" id="catalog-index-content">
           <div class="catalog-index-actions">
             <button class="button small full" data-action="catalog-new" id="catalog-new"></button>
+            <button class="button small full" data-action="catalog-new" data-type="attachments" id="catalog-new-attachment" hidden><span data-icon="plus"></span>Add end attachment</button>
           </div>
           <div id="catalog-list" tabindex="0" role="region" aria-label="Catalog entry list"></div>
         </div>

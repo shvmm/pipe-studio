@@ -118,7 +118,7 @@
   let bindings = Keys.settings(savedKeys);
   const undoHistory = [];
   const redoHistory = [];
-  const catalog = { type: "pipes", id: null, fresh: null, edited: null, separateSizes: false, portGroups: null, error: "" };
+  const catalog = { tab: "pipes", type: "pipes", id: null, fresh: null, edited: null, separateSizes: false, portGroups: null, error: "" };
   const catalogDialog = $("#catalog-dialog");
   const finalDialog = $("#final-dialog");
   const shortcutsDialog = $("#shortcuts-dialog");
@@ -221,11 +221,7 @@
     reconcile();
     persist();
     render();
-    if (catalogDialog.open) {
-      catalog.fresh = null;
-      catalog.edited = null;
-      renderCatalog();
-    }
+    if (catalogDialog.open) clearCatalogDraft(catalog.id);
   }
 
   function reconcile() {
@@ -938,16 +934,27 @@
     if (finalDialog.open) renderFinal();
   }
 
-  function openCatalog(type = catalog.type, entityId = null) {
+  function catalogTab(type, entry) {
+    if (type === "pipes") return "pipes";
+    const threaded = connection => connection === "male" || connection === "female";
+    const hasThreads = type === "fittings" ? entry.ports.some(port => threaded(port.connection)) : threaded(entry.connection);
+    return hasThreads ? "threaded" : "fittings";
+  }
+
+  function catalogRows() {
+    const types = catalog.tab === "pipes" ? ["pipes"] : ["fittings", "attachments"];
+    return types.flatMap(type => [...scene.maps[type].values()]
+      .filter(entity => catalogTab(type, entity) === catalog.tab)
+      .map(entity => ({ type, entity })));
+  }
+
+  function openCatalog(type = catalog.type, entityId = catalog.id) {
+    const entry = scene.maps[type].get(entityId);
+    if (entry) catalog.tab = catalogTab(type, entry);
     catalog.type = type;
-    catalog.id = entityId || scene.maps[type].get(catalog.id)?.id || project.schema[type][0]?.id || null;
-    catalog.fresh = null;
-    catalog.edited = null;
-    catalog.separateSizes = false;
-    catalog.error = "";
     setCatalogListOpen(false);
     if (!catalogDialog.open) catalogDialog.showModal();
-    renderCatalog(true);
+    clearCatalogDraft(entityId, true);
   }
 
   function catalogDefinition() {
@@ -967,15 +974,17 @@
   }
 
   function renderCatalog(resetList = false) {
-    const { type, id, fresh } = catalog;
+    const { tab, type, id, fresh } = catalog;
     const list = $("#catalog-list");
     const top = resetList ? 0 : list.scrollTop;
     const entry = catalogEntry();
-    for (const button of $("#catalog-tabs").querySelectorAll("button")) button.setAttribute("aria-pressed", button.dataset.tab === type);
-    $("#catalog-new").innerHTML = icon("plus") + "Add " + ENTITY_LABELS[type];
+    for (const button of $("#catalog-tabs").querySelectorAll("button")) button.setAttribute("aria-pressed", button.dataset.tab === tab);
+    $("#catalog-new").innerHTML = icon("plus") + (tab === "threaded" ? "Add threaded fitting" : "Add " + ENTITY_LABELS[tab]);
+    $("#catalog-new-attachment").hidden = tab === "pipes";
     $("#catalog-list-label").textContent = entry && !fresh ? entry.name : "Choose entry";
-    list.innerHTML = [...scene.maps[type].values()].map(entity =>
-      paletteCard(type, entity, 'data-action="catalog-select" data-id="' + html(entity.id) + '"', !fresh && id === entity.id)).join("") ||
+    list.innerHTML = catalogRows().map(({ type: entryType, entity }) =>
+      paletteCard(entryType, entity, 'data-action="catalog-select" data-type="' + entryType + '" data-id="' +
+        html(entity.id) + '"', !fresh && type === entryType && id === entity.id)).join("") ||
       '<p class="empty-text">No entries yet.</p>';
     list.scrollTop = top;
     const active = resetList && list.querySelector('[aria-pressed="true"]');
@@ -1220,8 +1229,7 @@
     }
   }
 
-  function newCatalogEntry(mode) {
-    const { type } = catalog;
+  function newCatalogEntry(mode, type = catalog.type) {
     const entry = catalogEntry();
     const identity = { id: M.id(), name: "", description: "" };
     let fresh;
@@ -1231,9 +1239,11 @@
     } else {
       const pipeId = project.schema.pipes[0]?.id || "";
       if (type === "pipes") fresh = { ...identity, diameter: 20, stock: 3000 };
-      else if (type === "attachments") fresh = { ...identity, pipeId, shape: "tap", connection: "male" };
+      else if (type === "attachments") fresh = { ...identity, pipeId, shape: "tap", connection: catalog.tab === "threaded" ? "male" : "spigot" };
+      else if (catalog.tab === "threaded") fresh = { ...identity, shape: "threaded", category: "specialized", ports: M.templatePorts("threaded", pipeId) };
       else fresh = { ...identity, shape: "coupler", category: "fundamental", ports: M.templatePorts("coupler", pipeId) };
     }
+    catalog.type = type;
     catalog.fresh = fresh;
     catalog.separateSizes = mode === "variant";
     catalog.edited = null;
@@ -1367,6 +1377,7 @@
       catalog.fresh = null;
       catalog.edited = null;
       catalog.id = entry.id;
+      catalog.tab = catalogTab(type, scene.maps[type].get(entry.id));
       catalog.error = "";
       renderCatalog();
       toast(entry.name + " saved to the catalog.");
@@ -1443,9 +1454,7 @@
     showSmall("Delete catalog entry", '<p>Delete ' + html(entry.name) + ' from the catalog? You can restore it with Undo.</p>',
       "Delete entry", () => {
         mutate(next => { next.schema[type] = next.schema[type].filter(item => item.id !== id); });
-        catalog.id = project.schema[type][0]?.id || null;
-        catalog.edited = null;
-        renderCatalog();
+        clearCatalogDraft(null);
         toast("Deleted " + entry.name + ".");
       }, true);
   }
@@ -1831,10 +1840,7 @@
         const value = M.readSchema(contents);
         const apply = () => {
           mutate(next => { next.schema = value; });
-          catalog.id = project.schema[catalog.type][0]?.id || null;
-          catalog.fresh = null;
-          catalog.edited = null;
-          renderCatalog();
+          clearCatalogDraft(catalog.id);
           toast("Imported catalog schema.");
         };
         M.resolve({ ...project, schema: value });
@@ -1847,7 +1853,10 @@
   }
 
   function clearCatalogDraft(id, resetList = false) {
-    catalog.id = id;
+    const rows = catalogRows();
+    const row = rows.find(({ type, entity }) => type === catalog.type && entity.id === id) || rows[0];
+    catalog.type = row?.type || (catalog.tab === "pipes" ? "pipes" : "fittings");
+    catalog.id = row?.entity.id || null;
     catalog.fresh = null;
     catalog.edited = null;
     catalog.separateSizes = false;
@@ -1941,16 +1950,17 @@
         break;
       }
       case "catalog-tab":
-        catalog.type = data.tab;
-        clearCatalogDraft(project.schema[data.tab][0]?.id || null, true);
+        catalog.tab = data.tab;
+        clearCatalogDraft(null, true);
         break;
       case "catalog-select":
         setCatalogListOpen(false);
+        catalog.type = data.type;
         clearCatalogDraft(data.id);
         if ($('[data-action="catalog-list"]').offsetWidth) $('[data-action="catalog-list"]').focus({ preventScroll: true });
         break;
       case "catalog-cancel": clearCatalogDraft(catalog.id); break;
-      case "catalog-new": newCatalogEntry("new"); break;
+      case "catalog-new": newCatalogEntry("new", data.type || (catalog.tab === "pipes" ? "pipes" : "fittings")); break;
       case "catalog-duplicate": newCatalogEntry("duplicate"); break;
       case "catalog-variant": newCatalogEntry("variant"); break;
       case "catalog-separate-sizes": separateCatalogSizes(); break;
