@@ -675,12 +675,12 @@
     return JSON.stringify([ports, tubesForItem(item).map(tubeSignature).sort()]);
   }
 
-  function fittingOrientations(entity, maps, axis, { source, inlet, preferredRoll, connectedPorts } = {}) {
+  function fittingOrientations(entity, maps, axis, { source, inlet, preferredRoll, connectedPorts, equivalentInlets } = {}) {
     const ports = localPorts({ kind: "fitting" }, entity, maps);
     const defaultNames = new Map(templatePorts(entity.shape, "").map(port => [port.id, port.name]));
     const rolls = Array.from({ length: 8 }, (_, i) => i);
     if (preferredRoll !== undefined) rolls.unshift(...rolls.splice(preferredRoll, 1));
-    const seen = new Set();
+    const seen = new Map();
     const groups = [];
     for (const port of ports) {
       if ((inlet && port.id !== inlet) || (source?.item && !compatible(source, port))) continue;
@@ -689,13 +689,30 @@
         const item = { entity, part: { kind: "fitting", inlet: port.id, roll }, ports: ports.map(local => ({ ...local })) };
         orientFitting(item, ORIGIN.point, axis);
         const signature = fittingSignature(item, defaultNames, connectedPorts);
-        if (seen.has(signature)) continue;
-        seen.add(signature);
+        const equivalent = seen.get(signature);
+        if (equivalent) {
+          if (port.id !== equivalent) equivalentInlets?.set(port.id, equivalent);
+          continue;
+        }
+        seen.set(signature, port.id);
         unique.push(roll);
       }
       if (unique.length) groups.push({ inlet: port.id, rolls: unique.sort((a, b) => a - b) });
     }
     return groups;
+  }
+
+  function fittingPortGroups(entity, maps) {
+    const equivalentInlets = new Map();
+    fittingOrientations(entity, maps, DIRECTION[ORIGIN_DIRECTION].vector, { equivalentInlets });
+    const groups = new Map();
+    for (const port of entity.ports) {
+      let first = port.id;
+      while (equivalentInlets.has(first)) first = equivalentInlets.get(first);
+      if (!groups.has(first)) groups.set(first, []);
+      groups.get(first).push(port.id);
+    }
+    return [...groups.values()];
   }
 
   function attachmentSide(direction) {
@@ -772,6 +789,6 @@
     IDENTITY_ROTATION, rotateStep, transformProject,
     id, clone, key, anchorKey, mountKey, number, mm, roundMm, positionMm, templatePorts, starterSchema, blankProject, exampleProject, compatible, resolveAnchor,
     readSchema, readProject, portPositionMm, portDepthMm, validateSchema, resolve, report, references, branchIds,
-    tubesForItem, tubesForAttachment, fittingOrientations, bounds, pipeClearances,
+    tubesForItem, tubesForAttachment, fittingOrientations, fittingPortGroups, bounds, pipeClearances,
   };
 })();

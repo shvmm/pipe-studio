@@ -72,9 +72,10 @@ assignments and also starts with Q and E.
 ## Catalog and files
 
 - Use **Catalog** to add, duplicate, edit, or delete definitions. Duplicate a
-  pipe for a different stock length at the same diameter. Use **Create size
-  variant** to independently size ports on a fundamental fitting. Expand a
-  port to edit its settings. The catalog keeps its save controls visible as
+  pipe for a different stock length at the same diameter. **Duplicate** a
+  fundamental fitting to size matching ports together. Use **Size ports
+  separately** or **Create size variant** for independent sizes. Both flows
+  copy the parent's port details. The catalog keeps its save controls visible as
   you scroll through entries and fields.
 - The defaults are 20, 25, 32, 40, 50, and 63 mm diameters with 3 m stock.
   Starter fitting geometry and insertion depths are adjustable visual

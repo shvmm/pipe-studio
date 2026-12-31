@@ -118,7 +118,7 @@
   let bindings = Keys.settings(savedKeys);
   const undoHistory = [];
   const redoHistory = [];
-  const catalog = { type: "pipes", id: null, fresh: null, edited: null, error: "" };
+  const catalog = { type: "pipes", id: null, fresh: null, edited: null, portGroups: null, error: "" };
   const catalogDialog = $("#catalog-dialog");
   const finalDialog = $("#final-dialog");
   const shortcutsDialog = $("#shortcuts-dialog");
@@ -1020,6 +1020,22 @@
     const next = { ...entry, name: value("name").trim(), description: value("description").trim() };
     if (catalog.type === "pipes") return { ...next, diameter: numeric("diameter"), stock: numeric("stock") };
     if (catalog.type === "attachments") return { ...next, pipeId: value("pipe"), shape: value("shape"), connection: value("connection") };
+    if (catalog.fresh && catalog.portGroups) {
+      const sizes = new Map();
+      for (const [index, group] of catalog.portGroups.entries()) {
+        for (const id of group) sizes.set(id, value("port-size-" + index));
+      }
+      const ports = entry.ports.map(port => {
+        const pipeId = sizes.get(port.id);
+        if (pipeId === port.pipeId) return port;
+        const resized = { ...port, pipeId };
+        if (resized.suggestedAttachmentId && !attachmentsFor({
+          diameter: scene.maps.pipes.get(pipeId)?.diameter, connection: resized.connection,
+        }).some(entity => entity.id === resized.suggestedAttachmentId)) delete resized.suggestedAttachmentId;
+        return resized;
+      });
+      return { ...next, ports };
+    }
     const ports = entry.ports.map(port => {
       const prefix = "port-" + port.id + "-";
       const connection = value(prefix + "connection");
@@ -1049,6 +1065,19 @@
     return { ...next, shape: value("shape"), category: value("category"), ports };
   }
 
+  function catalogSizeFields(entry) {
+    const matching = catalog.portGroups.some(group => group.length > 1);
+    return '<div class="catalog-ports"><div class="port-form-title"><h3>Port sizes</h3>' +
+      (matching ? action("catalog-separate-sizes", "Size ports separately", "", "small") : "") +
+      '</div><p class="note">Port details are copied from the parent fitting.</p>' +
+      catalog.portGroups.map((group, index) => {
+        const ports = group.map(portId => entry.ports.find(port => port.id === portId));
+        const label = ports.map(port => port.name).join(" / ");
+        return field(label, '<select name="port-size-' + index + '" aria-label="' + html(label) + '">' +
+          pipeOptions(ports[0].pipeId) + "</select>");
+      }).join("") + "</div>";
+  }
+
   function renderCatalogForm(entry, openPorts) {
     const editor = $("#catalog-editor");
     const previousScroll = openPorts ? editor.querySelector(".catalog-form-scroll")?.scrollTop || 0 : 0;
@@ -1072,6 +1101,8 @@
         field("Pipe size", '<select name="pipe">' + pipeOptions(entry.pipeId) + "</select>") +
         field("Connection", '<select name="connection">' + options(Object.entries(M.CONNECTIONS), entry.connection) + "</select>") + "</div>" +
         field("Shape", '<select name="shape">' + options(Object.entries(M.ATTACHMENT_SHAPES), entry.shape) + "</select>");
+    } else if (fresh && catalog.portGroups) {
+      fields = catalogSizeFields(entry);
     } else {
       const expanded = new Set(openPorts || []);
       fields = '<div class="field-row">' +
@@ -1126,12 +1157,22 @@
       else fresh = { ...identity, shape: "coupler", category: "fundamental", ports: M.templatePorts("coupler", pipeId) };
     }
     catalog.fresh = fresh;
+    catalog.portGroups = type === "fittings" && fresh.parentId && fresh.category === "fundamental" ?
+      mode === "variant" ? fresh.ports.map(port => [port.id]) : M.fittingPortGroups(fresh, scene.maps) : null;
     catalog.edited = null;
     catalog.error = "";
     setCatalogListOpen(false);
     renderCatalog();
     $("#catalog-form [name=name]")?.focus();
     $("#catalog-form [name=name]")?.select();
+  }
+
+  function separateCatalogSizes() {
+    const entry = readCatalogForm();
+    catalog.fresh = entry;
+    catalog.portGroups = entry.ports.map(port => [port.id]);
+    renderCatalogForm(entry, []);
+    $("#catalog-form [name=port-size-0]").focus({ preventScroll: true });
   }
 
   function saveCatalog() {
@@ -1701,6 +1742,7 @@
       case "catalog-new": newCatalogEntry("new"); break;
       case "catalog-duplicate": newCatalogEntry("duplicate"); break;
       case "catalog-variant": newCatalogEntry("variant"); break;
+      case "catalog-separate-sizes": separateCatalogSizes(); break;
       case "catalog-delete": deleteCatalog(); break;
       case "add-port": modifyPorts("add"); break;
       case "delete-port": modifyPorts("delete", data.port); break;
