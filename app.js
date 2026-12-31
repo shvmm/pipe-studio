@@ -910,6 +910,8 @@
         action("remove-part", "Remove", "trash", "small danger", 'aria-haspopup="dialog"') + "</div>";
     }
     const pipe = part.kind === "pipe";
+    const fitted = !!part.endMount;
+    const lengthInput = mode => fitted ? "readonly" : 'min="1" data-edit-length="' + mode + '"';
     const active = item.ports.find(port => port.key === activeTarget);
     const properties = pipe ? props([["Pipe size", "Ø" + M.mm(entity.diameter)], ["Stock limit", M.mm(entity.stock)],
       ["Start insertion", M.mm(item.startDepth)], ["End insertion", M.mm(item.endDepth)]]) :
@@ -921,12 +923,13 @@
     return '<div class="inspector-card">' +
       entityHeading(entity, pipe ? "pipe" : entity.shape, pipe ? "Pipe" : entity.category, item.label, pipe ? "pipe-type" : entity.category) +
       (entity.description ? '<p class="note">' + html(entity.description) + "</p>" : "") +
-      action("transform", "Transform", "transform", "small transform-entry") +
+      (fitted ? "" : action("transform", "Transform", "transform", "small transform-entry")) +
       layerField(item.layerId, 'data-part-layer') + "</div>" +
       (pipe ? '<section class="inspector-block"><h3>Pipe lengths</h3><div class="field-row">' +
-        field("Exposed length", boxNumber("span", item.span, "mm", 'min="1" data-edit-length="span"')) +
-        field("Cut length", boxNumber("cut", item.cut, "mm", 'min="1" data-edit-length="cut"')) +
-        '</div><p class="note">Exposed length is cut length minus both insertion depths.</p>' +
+        field("Exposed length", boxNumber("span", item.span, "mm", lengthInput("span"))) +
+        field("Cut length", boxNumber("cut", item.cut, "mm", lengthInput("cut"))) +
+        '</div><p class="note">' + (fitted ? "Both sockets set the length of this pipe." :
+          "Exposed length is cut length minus both insertion depths.") + "</p>" +
         '<div id="pipe-fitting-measurement" class="pipe-fitting-measurement" aria-live="polite">' + pipeFittingMeasurement(item) +
         '</div><div id="selection-error" class="field-error" role="alert" hidden></div></section>' +
         '<section class="inspector-block pipe-colour"><h3>Colour</h3><div class="pipe-colour-control">' +
@@ -1782,9 +1785,69 @@
     return colours.every(colour => colour === colours[0]) ? colours[0] : null;
   }
 
+  function fittingPipeChoices(ids) {
+    if (ids.length !== 2) return null;
+    const [first, second] = ids.map(id => scene.items.get(id));
+    if (first?.part.kind !== "fitting" || second?.part.kind !== "fitting") return null;
+    const open = item => item.ports.filter(port => targetPort(port.key));
+    const targets = open(second);
+    const stocks = [...scene.maps.pipes.values()].sort((a, b) => a.stock - b.stock);
+    const choices = [];
+    let aligned = false;
+    for (const start of open(first)) {
+      for (const end of targets) {
+        const lengths = M.fittingPipeLengths(start, end);
+        if (!lengths) continue;
+        aligned = true;
+        const pipes = stocks.filter(pipe => pipe.diameter === start.diameter && pipe.stock >= lengths.cut);
+        if (pipes.length) choices.push({ start, end, pipes, ...lengths });
+      }
+    }
+    return { choices, aligned };
+  }
+
+  function showFitPipe() {
+    const fits = fittingPipeChoices(partSelection())?.choices;
+    if (!fits?.length) return;
+    const mount = port => ({ partId: port.item.part.id, portId: port.id });
+    showSmall("Fit pipe",
+      field("Sockets", '<select id="fit-pipe-sockets" autofocus>' + fits.map((fit, index) =>
+        option(String(index), portName(fit.start) + " ↔ " + portName(fit.end))).join("") + "</select>") +
+      field("Pipe stock", '<select id="fit-pipe-stock"></select>') +
+      field("Layer", '<select id="fit-pipe-layer">' + layerChoices(placementLayer(), true) + "</select>") +
+      '<div id="fit-pipe-lengths" aria-live="polite"></div>',
+      "Fit pipe", () => {
+        const fit = fits[Number($("#fit-pipe-sockets").value)];
+        const part = {
+          id: M.id(), kind: "pipe", entityId: $("#fit-pipe-stock").value, direction: M.ORIGIN_DIRECTION, roll: 0,
+          layerId: $("#fit-pipe-layer").value, mount: mount(fit.start), endMount: mount(fit.end),
+        };
+        const next = { ...project, layout: { ...project.layout, parts: [...project.layout.parts, part] } };
+        const candidate = M.resolve(next, scene.maps);
+        const pipe = candidate.items.get(part.id);
+        replace(next, () => {
+          selectedParts.clear();
+          selected = part.id;
+          activeTarget = null;
+          inspector = "selection";
+        }, candidate);
+        toast("Fitted " + pipe.label + " · " + M.mm(pipe.cut) + " cut.");
+      });
+    const sockets = $("#fit-pipe-sockets");
+    const update = () => {
+      const fit = fits[Number(sockets.value)];
+      $("#fit-pipe-stock").innerHTML = fit.pipes.map(pipe =>
+        option(pipe.id, pipe.name + " · " + M.mm(pipe.stock) + " stock")).join("");
+      $("#fit-pipe-lengths").innerHTML = props([["Exposed length", M.mm(fit.span)], ["Cut length", M.mm(fit.cut)]]);
+    };
+    sockets.addEventListener("change", update);
+    update();
+  }
+
   function renderPartBatch() {
     const ids = partSelection();
     const pipes = pipeSelection();
+    const fit = fittingPipeChoices(ids);
     const layerIds = new Set(ids.map(id => scene.items.get(id).layerId));
     const layer = layerIds.size === 1 ? [...layerIds][0] : "";
     const colour = pipes.length ? commonPipeColour(pipes) : null;
@@ -1792,7 +1855,12 @@
       layerField(layer, 'data-part-layer') + (pipes.length ?
         '<div class="pipe-colour-control">' + colourSwatch(colour) +
         action("pipe-colour", pipes.length === ids.length ? "Change colour" : "Change pipe colour", "", "small", 'aria-haspopup="dialog"') +
-        (colour === null ? '<span class="note">Mixed colours</span>' : "") + "</div>" : "") + "</div>";
+        (colour === null ? '<span class="note">Mixed colours</span>' : "") + "</div>" : "") +
+      (fit ? '<div class="fit-pipe-control">' +
+        action("fit-pipe", "Fit pipe", "pipe", "small", fit.choices.length ? 'aria-haspopup="dialog"' : "disabled") +
+        (fit.choices.length ? "" : '<p class="note warning">' + (fit.aligned ?
+          "No matching pipe stock covers the cut length." : "Requires open sockets of the same diameter facing each other on one axis.") + "</p>") +
+        "</div>" : "") + "</div>";
   }
 
   function pipeColourPalette() {
@@ -2205,6 +2273,7 @@
       case "rename-layer": renameLayer(data.id); break;
       case "delete-layer": deleteLayer(data.id); break;
       case "pipe-colour": showPipeColour(); break;
+      case "fit-pipe": showFitPipe(); break;
       case "choose-pipe-colour":
         $("#pipe-colour-value").value = data.colour;
         syncPipeColour(data.colour);

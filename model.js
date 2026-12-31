@@ -50,8 +50,8 @@
     "depthUnit", "depthValue"];
   const PROJECT = "plumbing-project";
   const SCHEMA = "plumbing-schema";
-  const VERSION = 6;
-  const LEGACY_VERSIONS = [1, 2, 3, 4, 5];
+  const VERSION = 7;
+  const LEGACY_VERSIONS = [1, 2, 3, 4, 5, 6];
   const PORT_SEPARATOR = "/";
   const EPSILON = 1e-6;
   const IDENTITY_ROTATION = Object.freeze([0, 0, 0, 1]);
@@ -402,6 +402,7 @@
     const legacy = schema?.type === SCHEMA && LEGACY_VERSIONS.includes(schema.version);
     const legacyNames = legacy && schema.version < 4;
     const addValves = legacy && schema.version < 5;
+    const migrateWallMixer = legacy && schema.version < 6;
     if (legacy) {
       const legacyLengths = schema.version === 1;
       const legacyPorts = schema.version < 3;
@@ -446,7 +447,7 @@
         schema.fittings.push(valveDefinition(shape, size.id, name));
       }
     }
-    if (legacy) {
+    if (migrateWallMixer) {
       const mixer = schema.fittings.find(entry => entry.id === "fitting-mixer" && entry.shape === "mixer" && !entry.parentId);
       const defaults = templatePorts("mixer", "");
       const shower = mixer?.ports.find(port => port.id === "shower");
@@ -570,6 +571,17 @@
     }
   }
 
+  function fittingPipeLengths(start, end) {
+    if (start?.item?.part.kind !== "fitting" || end?.item?.part.kind !== "fitting" || start.item === end.item ||
+      start.connection !== "socket" || end.connection !== "socket" || start.diameter !== end.diameter) return null;
+    const gap = sub(end.point, start.point);
+    const distance = dot(gap, start.vector);
+    const span = roundMm(distance);
+    if (distance < 1 - EPSILON || !positiveMm(span) || length(cross(gap, start.vector)) > EPSILON ||
+      length(add(start.vector, end.vector)) > EPSILON) return null;
+    return { span, cut: span + start.depth + end.depth };
+  }
+
   function resolve(project, maps = validateSchema(project?.schema), migrateLengths = false) {
     must(project?.type === PROJECT && project.version === VERSION && isText(project.name, 90), "This is not a supported layout project.");
     const { anchors = [], parts, attachments, layers: definitions = [DEFAULT_LAYER] } = project.layout || {};
@@ -598,6 +610,7 @@
     const links = new Map();
     const assigned = new Map();
     const poses = new Map();
+    const fittedPipes = [];
     const counts = { pipe: 0, fitting: 0 };
     let originAvailable = true;
     for (const [index, definition] of anchors.entries()) {
@@ -625,6 +638,24 @@
       const inlet = ports.get(key(part.id, inletOf(part)));
       must(inlet, label + " has no matching inlet on its catalog entry.");
       item.inlet = inlet;
+      if (has(part, "endMount")) {
+        must(part.kind === "pipe" && !has(part, "freeStart") && !has(part, "length"), label + " must get its length from its two sockets.");
+        const sockets = [part.mount, part.endMount].map(mount => {
+          must(mount && isId(mount.partId) && isId(mount.portId) && !has(mount, "anchorId"), label + " needs two fitting sockets.");
+          const port = ports.get(mountKey(mount));
+          must(port?.item?.part.kind === "fitting" && !links.has(port.key) && compatible(port, inlet),
+            label + " needs two available fitting sockets of the same diameter as the pipe.");
+          return port;
+        });
+        must(sockets[0].item !== sockets[1].item, label + " must connect two different fittings.");
+        for (const [index, socket] of sockets.entries()) {
+          const pipePort = item.ports[index];
+          links.set(socket.key, pipePort);
+          links.set(pipePort.key, socket);
+        }
+        fittedPipes.push(item);
+        continue;
+      }
       if (has(part, "freeStart")) {
         const pose = part.freeStart;
         must(part.mount === null && pose && isVector(pose.position, 3) &&
@@ -668,6 +699,7 @@
 
     for (const item of items.values()) {
       const { part, label, entity } = item;
+      if (part.endMount) continue;
       const parent = part.mount && ports.get(mountKey(part.mount));
       const axis = parent?.vector || poses.get(part.id)?.direction || DIRECTION[part.direction].vector;
       const anchor = parent ? parent.point : ORIGIN.point;
@@ -708,6 +740,19 @@
       for (const item of items.values()) {
         const pose = poses.get(item.runRootId);
         if (pose) poseItem(item, pose, assigned);
+      }
+    }
+    for (const item of fittedPipes) {
+      const [start, end] = item.ports;
+      const [startSocket, endSocket] = item.ports.map(port => links.get(port.key));
+      const fitted = fittingPipeLengths(startSocket, endSocket);
+      must(fitted, item.label + " needs two matching sockets on the same axis facing each other.");
+      must(fitted.cut <= item.entity.stock, item.label + " cut length " + mm(fitted.cut) + " exceeds " +
+        item.entity.name + " stock (" + mm(item.entity.stock) + ").");
+      Object.assign(item, fitted, { startDepth: startSocket.depth, endDepth: endSocket.depth });
+      for (const [port, socket] of [[start, startSocket], [end, endSocket]]) {
+        port.point = socket.point;
+        port.vector = mul(socket.vector, -1);
       }
     }
     for (const item of assigned.values()) items.set(item.part.id, item);
@@ -830,6 +875,17 @@
   function removeParts(project, scene, removed) {
     const parts = project.layout.parts.filter(part => !removed.has(part.id)).map(part => {
       const item = scene.items.get(part.id);
+      if (part.endMount) {
+        const startGone = removed.has(part.mount.partId);
+        const endGone = removed.has(part.endMount.partId);
+        if (!startGone && !endGone) return part;
+        const { endMount, ...remaining } = part;
+        const length = { mode: "span", value: item.span };
+        if (!startGone || !endGone) return { ...remaining, mount: startGone ? endMount : part.mount, length };
+        return { ...remaining, mount: null, length, freeStart: {
+          position: item.inlet.point, direction: mul(item.inlet.vector, -1), rotation: IDENTITY_ROTATION,
+        } };
+      }
       let remaining = part;
       if (removed.has(part.mount?.partId)) {
         const root = scene.items.get(item.runRootId);
@@ -1102,7 +1158,7 @@
     CATALOG_FIELDS, PORT_FIELDS, PORT_OFFSETS, catalogEntity, catalogPortValue, catalogNameKey, availableCatalogName,
     IDENTITY_ROTATION, rotateStep, transformProject, DEFAULT_LAYER, COLOUR_DIGITS, isPipeColour, visibleScene,
     id, clone, key, anchorKey, mountKey, number, mm, roundMm, positionMm, templatePorts, starterSchema, blankProject, exampleProject, compatible, resolveAnchor,
-    readSchema, readProject, portPositionMm, portDepthMm, validateSchema, resolve, report, references, removalIds, removeParts, pipeFittingDistance,
+    readSchema, readProject, portPositionMm, portDepthMm, validateSchema, resolve, report, references, removalIds, removeParts, pipeFittingDistance, fittingPipeLengths,
     tubesForItem, fittingOrientations, fittingPortGroups, bounds, pipeClearances,
   };
 })();

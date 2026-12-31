@@ -58,6 +58,15 @@ selection. Choose a **Layer** in the inspector to move the selection together.
 **Change colour** applies to pipes in the selection. Undo restores a batch
 change in one step.
 
+## Fit a pipe between fittings
+
+Hold **Ctrl** or **Cmd** and select two fittings, then choose **Fit pipe**.
+Open sockets must match in diameter and face each other on one axis. Choose
+the socket pair, pipe stock, and layer. Exposed and cut lengths use whole
+millimeters, and the cut includes insertion at both ends. The fitted pipe
+connects both sockets without moving the fittings. Its length follows their
+positions as long as the pair stays aligned and within stock.
+
 ## Move and rotate placed parts
 
 Select a pipe or fitting and choose **Transform** in the inspector. Enter
