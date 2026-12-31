@@ -123,7 +123,8 @@ to cycle to the next distinct roll or **Shift+R** to cycle back. **Q** and
 - **Hot/cold mixer with shower** has two male inlets 150 mm apart, a male
   shower outlet 150 mm above their midpoint, and an integral tap.
   **4-way diverter** has female hot and cold inlets, male shower and spout
-  outlets, and a modeled push button at the outlet junction. Both use Ø20 mm
+  outlets, and a modeled push button at the outlet junction. The inlets and
+  straight spout form a tee below the raised shower branch. Both use Ø20 mm
   ports by default. Older catalogs with a Ø20 mm pipe size receive both entries
   on import.
 - The defaults are 20, 25, 32, 40, 50, and 63 mm diameters with 3 m stock.

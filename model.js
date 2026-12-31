@@ -34,7 +34,7 @@
   };
   const VALVES = {
     mixer: "Wall-mounted mixer with an integral tap. The inlets are 150 mm apart and the shower outlet is 150 mm above their midpoint.",
-    diverter: "Hot and cold inlets meet at a tee. The push button selects the shower or spout outlet.",
+    diverter: "The hot and cold inlets and straight spout form a tee. The push button selects the spout or raised shower outlet.",
   };
   const ATTACHMENT_SHAPES = { tap: "Tap", fixture: "Fixture" };
   const ORIGIN = { key: "origin", point: [0, 0, 0], name: "Origin" };
@@ -864,9 +864,10 @@
     if (entity.shape === "diverter") {
       const stem = add(hub, mul(forward, roundMm(size * 0.56)));
       const button = add(stem, mul(forward, roundMm(size * 0.25)));
+      const spoutBranch = body([middle, spout.point], modelRadius(spout.diameter, 0.82), modelRadius(spout.diameter, 0.56));
       return [
-        body([hot.point, middle, cold.point], valve), body([middle, stem], valve),
-        outlet(shower), outlet(spout), control(stem, button, modelRadius(size, 1)), ...extraPorts,
+        body([hot.point, middle, cold.point], valve), spoutBranch,
+        body([middle, stem], valve), outlet(shower), control(stem, button, modelRadius(size, 1)), ...extraPorts,
       ];
     }
 

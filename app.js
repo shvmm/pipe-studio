@@ -57,7 +57,7 @@
     cap: '<path d="M5 8h4V6h6a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H9v-2H5zM9 8v8"/>',
     threaded: '<path d="M4 19h12V4h-6v9H4zM7 13v6m3-12h6m-6 3h6"/>',
     mixer: '<path d="M3 12v7m18-7v7M3 15h18M12 15V5m-3 0h6m-8 10v4h3m2-4h4v3"/>',
-    diverter: '<path d="M3 9v6m18-6v6M3 12h6m6 0h6m-9-9v6m0 6v6m-3-18h6m-6 18h6"/><circle cx="12" cy="12" r="3"/>',
+    diverter: '<path d="M3 10v6m18-6v6M3 13h18M12 13v8m-3 0h6M12 13V8h4V3m-3 0h6"/><circle cx="12" cy="13" r="2" fill="var(--part-fill)"/>',
     custom: '<path d="M6 4v6h6v10m0-10 6-6m-6 6h8"/>',
     tap: '<path d="M5 11h8a5 5 0 0 1 5 5v2h-4v-2a1 1 0 0 0-1-1H5zm6 0V6M8 6h6M4 10v6"/>',
     fixture: '<rect x="7" y="7" width="10" height="10" rx="3"/><path d="M12 3v4m0 10v4"/>',
