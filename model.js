@@ -36,16 +36,16 @@
   const ORIGIN_DIRECTION = "1,0,0";
   const TYPES = ["pipes", "fittings", "attachments"];
   const CATALOG_FIELDS = {
-    pipes: ["name", "description", "diameter", "stock"],
-    fittings: ["name", "description", "category", "shape"],
-    attachments: ["name", "description", "pipeId", "connection", "shape"],
+    pipes: ["description", "diameter", "stock"],
+    fittings: ["description", "category", "shape"],
+    attachments: ["description", "pipeId", "connection", "shape"],
   };
   const PORT_OFFSETS = ["offsetX", "offsetY", "offsetZ"];
   const PORT_FIELDS = ["name", "pipeId", "direction", "connection", "suggestedAttachmentId", "positionUnit", ...PORT_OFFSETS,
     "depthUnit", "depthValue"];
   const PROJECT = "plumbing-project";
   const SCHEMA = "plumbing-schema";
-  const VERSION = 3;
+  const VERSION = 4;
   const PORT_SEPARATOR = "/";
   const EPSILON = 1e-6;
   const IDENTITY_ROTATION = Object.freeze([0, 0, 0, 1]);
@@ -207,8 +207,18 @@
       (second.connection === "male" && first.connection === "female");
   }
 
-  function referencedName(name, suffix) {
+  function nameWithSuffix(name, suffix) {
     return name.slice(0, 71 - suffix.length).trimEnd() + " " + suffix;
+  }
+
+  const catalogNameKey = name => name.trim().normalize("NFC").toLowerCase();
+
+  function availableCatalogName(name, names) {
+    if (!names.has(catalogNameKey(name))) return name;
+    for (let count = 2; ; count++) {
+      const candidate = nameWithSuffix(name, String(count));
+      if (!names.has(catalogNameKey(candidate))) return candidate;
+    }
   }
 
   function catalogPortValue(port, field) {
@@ -228,12 +238,8 @@
 
   function catalogEntity(type, definition, parent, pipes) {
     if (!parent) return definition;
-    const item = { id: definition.id, parentId: definition.parentId };
+    const item = { id: definition.id, parentId: definition.parentId, name: definition.name };
     for (const field of CATALOG_FIELDS[type]) item[field] = has(definition, field) ? definition[field] : parent[field];
-    if (!has(definition, "name")) {
-      must(isText(parent.name, 72) && isText(definition.nameSuffix, 24), "A catalog derivative has an invalid referenced name.");
-      item.name = referencedName(parent.name, definition.nameSuffix);
-    }
     if (type !== "fittings") return item;
 
     must(Array.isArray(parent.ports), item.name + " refers to a fitting without a port list.");
@@ -265,7 +271,7 @@
     return item;
   }
 
-  function resolveCatalog(type, list, pipes) {
+  function resolveCatalog(type, list, pipes, migrateNames) {
     const definitions = new Map();
     for (const definition of list) {
       must(definition && isId(definition.id) && !definitions.has(definition.id), "Each catalog entry needs a unique ID.");
@@ -286,25 +292,40 @@
       }
       while (chain.length) {
         const raw = chain.pop();
-        resolved.set(raw.id, catalogEntity(type, raw, resolved.get(raw.parentId), pipes));
+        const parent = resolved.get(raw.parentId);
+        if (migrateNames && has(raw, "nameSuffix")) {
+          if (!has(raw, "name")) {
+            must(isText(parent?.name, 72) && isText(raw.nameSuffix, 24), "A catalog derivative has an invalid referenced name.");
+            raw.name = nameWithSuffix(parent.name, raw.nameSuffix);
+          }
+          delete raw.nameSuffix;
+        }
+        must(isText(raw.name, 72) && !has(raw, "nameSuffix"), "Each catalog entry needs its own name.");
+        resolved.set(raw.id, catalogEntity(type, raw, parent, pipes));
       }
     }
     return new Map(list.map(({ id }) => [id, resolved.get(id)]));
   }
 
-  function validateSchema(schema) {
+  function validateSchema(schema, migrateNames = false) {
     must(schema && schema.type === SCHEMA && schema.version === VERSION, "This is not a supported plumbing schema file.");
-    const maps = {};
+    const maps = { catalogNames: new Map() };
     for (const type of TYPES) {
       must(Array.isArray(schema[type]) && schema[type].length <= 2500, "Invalid catalog list for " + type + ".");
-      maps[type] = resolveCatalog(type, schema[type], maps.pipes);
-      const names = new Set();
-      for (const item of maps[type].values()) {
-        must(isText(item.name, 72), "Each catalog entry needs a valid name.");
-        const name = item.name.trim().toLocaleLowerCase();
-        must(!names.has(name), "Duplicate catalog name: " + item.name + ".");
+      maps[type] = resolveCatalog(type, schema[type], maps.pipes, migrateNames);
+    }
+    const reservedNames = migrateNames ? new Set(TYPES.flatMap(type => schema[type].map(item => catalogNameKey(item.name)))) : null;
+    for (const type of TYPES) {
+      for (const definition of schema[type]) {
+        const item = maps[type].get(definition.id);
+        if (migrateNames && maps.catalogNames.has(catalogNameKey(item.name))) {
+          item.name = definition.name = availableCatalogName(item.name, reservedNames);
+          reservedNames.add(catalogNameKey(item.name));
+        }
+        const name = catalogNameKey(item.name);
+        must(!maps.catalogNames.has(name), "Duplicate catalog name: " + item.name + ".");
         must(typeof item.description === "string" && item.description.length <= 1000, item.name + " has invalid remarks.");
-        names.add(name);
+        maps.catalogNames.set(name, { type, entity: item });
       }
     }
     for (const pipe of maps.pipes.values()) {
@@ -348,8 +369,10 @@
   }
 
   function readSchema(schema) {
-    if (schema?.type === SCHEMA && [1, 2].includes(schema.version)) {
+    const legacy = schema?.type === SCHEMA && [1, 2, 3].includes(schema.version);
+    if (legacy) {
       const legacyLengths = schema.version === 1;
+      const legacyPorts = schema.version < 3;
       schema = { ...clone(schema), version: VERSION };
       if (legacyLengths && Array.isArray(schema.pipes)) {
         for (const pipe of schema.pipes) {
@@ -361,7 +384,7 @@
           }
         }
       }
-      if (Array.isArray(schema.fittings)) {
+      if (legacyPorts && Array.isArray(schema.fittings)) {
         schema.fittings = schema.fittings.map(fitting => {
           if (!Array.isArray(fitting?.ports)) return fitting;
           if (legacyLengths) {
@@ -382,12 +405,12 @@
         });
       }
     }
-    validateSchema(schema);
+    validateSchema(schema, legacy);
     return schema;
   }
 
   function readProject(project) {
-    if (project?.type !== PROJECT || ![1, 2].includes(project.version)) {
+    if (project?.type !== PROJECT || ![1, 2, 3].includes(project.version)) {
       resolve(project);
       return project;
     }
@@ -903,7 +926,7 @@
 
   globalThis.Pipework = {
     math, DIRECTIONS, DIRECTION, ORIGIN_DIRECTION, CONNECTIONS, SHAPES, ATTACHMENT_SHAPES, ORIGIN, TYPES, PROJECT, SCHEMA,
-    CATALOG_FIELDS, PORT_FIELDS, PORT_OFFSETS, catalogEntity, catalogPortValue, referencedName,
+    CATALOG_FIELDS, PORT_FIELDS, PORT_OFFSETS, catalogEntity, catalogPortValue, catalogNameKey, availableCatalogName,
     IDENTITY_ROTATION, rotateStep, transformProject,
     id, clone, key, anchorKey, mountKey, number, mm, roundMm, positionMm, templatePorts, starterSchema, blankProject, exampleProject, compatible, resolveAnchor,
     readSchema, readProject, portPositionMm, portDepthMm, validateSchema, resolve, report, references, branchIds, pipeFittingDistance,

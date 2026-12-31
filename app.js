@@ -984,7 +984,7 @@
     $("#catalog-list-label").textContent = entry && !fresh ? entry.name : "Choose entry";
     list.innerHTML = catalogRows().map(({ type: entryType, entity }) =>
       paletteCard(entryType, entity, 'data-action="catalog-select" data-type="' + entryType + '" data-id="' +
-        html(entity.id) + '"', !fresh && type === entryType && id === entity.id)).join("") ||
+        html(entity.id) + '" data-name="' + html(entity.name) + '"', !fresh && type === entryType && id === entity.id)).join("") ||
       '<p class="empty-text">No entries yet.</p>';
     list.scrollTop = top;
     const active = resetList && list.querySelector('[aria-pressed="true"]');
@@ -1200,7 +1200,7 @@
         icon("warning") + "<strong>In use</strong><small>" + html(plural(uses.length, "reference")) + "</small>" + icon("chevron") +
         '</summary><ul class="issue-list">' + uses.map(use => "<li>" + html(use) + "</li>").join("") + "</ul></details>" : "") +
       (!fresh && parent ? '<p class="note">Parent · ' + html(parent.name) + "</p>" : "") +
-      valueField("Name", "name", textInput("name", entry.name, 72, "required")) + fields +
+      field("Name", textInput("name", entry.name, 72, "required")) + fields +
       '<details class="catalog-disclosure catalog-remarks"' + (remarksOpen ? " open" : "") + '><summary>' + icon("edit") +
       "<strong>Description / remarks</strong>" + icon("chevron") + '</summary><div class="port-fields">' +
       source("Description / remarks", "description", '<textarea class="remarks-input" name="description" aria-label="Description / remarks" maxlength="1000" placeholder="Material, standard, supplier, or other notes">' +
@@ -1211,31 +1211,13 @@
     editor.querySelector(".catalog-form-scroll").scrollTop = previousScroll;
   }
 
-  function availableName(type, proposed) {
-    const set = new Set([...scene.maps[type].values()].map(entity => entity.name.toLocaleLowerCase()));
-    if (!set.has(proposed.toLocaleLowerCase())) return proposed;
-    for (let count = 2; ; count++) {
-      const candidate = proposed.slice(0, 68) + " " + count;
-      if (!set.has(candidate.toLocaleLowerCase())) return candidate;
-    }
-  }
-
-  function availableNameSuffix(entry, parent) {
-    const names = new Set([...scene.maps[catalog.type].values()].filter(item => item.id !== entry.id)
-      .map(item => item.name.toLocaleLowerCase()));
-    for (let count = 1; ; count++) {
-      const suffix = count === 1 ? "copy" : "copy " + count;
-      if (!names.has(M.referencedName(parent.name, suffix).toLocaleLowerCase())) return suffix;
-    }
-  }
-
   function newCatalogEntry(mode, type = catalog.type) {
     const entry = catalogEntry();
     const identity = { id: M.id(), name: "", description: "" };
     let fresh;
     if (mode !== "new" && entry) {
       const name = mode === "variant" ? (entry.shape === "tee" ? "Reducing tee" : entry.name.slice(0, 63) + " variant") : entry.name.slice(0, 65) + " copy";
-      fresh = { id: identity.id, parentId: entry.id, name: availableName(type, name) };
+      fresh = { id: identity.id, parentId: entry.id, name: M.availableCatalogName(name, scene.maps.catalogNames) };
     } else {
       const pipeId = project.schema.pipes[0]?.id || "";
       if (type === "pipes") fresh = { ...identity, diameter: 20, stock: 3000 };
@@ -1256,11 +1238,10 @@
 
   function catalogStorage(entry, definition = catalogDefinition()) {
     if (!definition.parentId) return entry;
-    const raw = { id: definition.id, parentId: definition.parentId };
+    const raw = { id: definition.id, parentId: definition.parentId, name: entry.name };
     for (const field of M.CATALOG_FIELDS[catalog.type]) {
       if (Object.hasOwn(definition, field)) raw[field] = entry[field];
     }
-    if (!Object.hasOwn(raw, "name")) raw.nameSuffix = definition.nameSuffix;
     if (catalog.type !== "fittings") return raw;
 
     if (Object.hasOwn(definition, "portOrder")) raw.portOrder = entry.ports.map(port => port.id);
@@ -1335,10 +1316,8 @@
         }
       } else if (custom) {
         definition[field] = entry[field];
-        if (field === "name") delete definition.nameSuffix;
       } else {
         delete definition[field];
-        if (field === "name") definition.nameSuffix = availableNameSuffix(entry, parent);
       }
       const effective = catalogEntry(definition);
       setCatalogDraft(definition);
@@ -1953,12 +1932,15 @@
         catalog.tab = data.tab;
         clearCatalogDraft(null, true);
         break;
-      case "catalog-select":
+      case "catalog-select": {
+        const row = scene.maps.catalogNames.get(M.catalogNameKey(data.name));
+        if (!row) break;
         setCatalogListOpen(false);
-        catalog.type = data.type;
-        clearCatalogDraft(data.id);
+        catalog.type = row.type;
+        clearCatalogDraft(row.entity.id);
         if ($('[data-action="catalog-list"]').offsetWidth) $('[data-action="catalog-list"]').focus({ preventScroll: true });
         break;
+      }
       case "catalog-cancel": clearCatalogDraft(catalog.id); break;
       case "catalog-new": newCatalogEntry("new", data.type || (catalog.tab === "pipes" ? "pipes" : "fittings")); break;
       case "catalog-duplicate": newCatalogEntry("duplicate"); break;
