@@ -13,6 +13,8 @@
   const LIGHT = unit([-0.38, -0.58, 0.77]);
   const GRID_MAJOR_INTERVAL = 10;
   const MIN_GRID_PIXELS = 8;
+  const STATS_UPDATE_MS = 200;
+  const STATS_IDLE_MS = 400;
   const THEMES = {
     dark: {
       solids: {
@@ -278,10 +280,10 @@
       this.queue();
     }
 
-    setScene(scene, { selected, selectedPipes, target, preview, placing, anchorPreview, positioningAnchor, transformPivot } = {}) {
+    setScene(scene, { selected, selectedParts, target, preview, placing, anchorPreview, positioningAnchor, transformPivot } = {}) {
       this.scene = scene;
       this.selected = selected;
-      this.selectedPipes = selectedPipes;
+      this.selectedParts = selectedParts;
       this.target = target;
       this.preview = preview;
       this.placing = placing;
@@ -379,10 +381,31 @@
 
     queue() {
       if (this.frame) return;
-      this.frame = requestAnimationFrame(() => {
+      this.frame = requestAnimationFrame(timestamp => {
         this.frame = null;
-        this.draw();
+        const start = performance.now();
+        const faces = this.draw();
+        if (faces !== undefined && this.callbacks.stats) this.recordStats(timestamp, performance.now() - start, faces);
       });
+    }
+
+    recordStats(timestamp, drawMs, faces) {
+      const interval = this.lastFrameTime == null ? 0 : timestamp - this.lastFrameTime;
+      const previousInterval = this.frameInterval;
+      this.lastFrameTime = timestamp;
+      this.frameInterval = interval > 0 ? (previousInterval ?? interval) * 0.8 + interval * 0.2 : null;
+      if (!previousInterval || timestamp - this.lastStatsTime >= STATS_UPDATE_MS) {
+        this.callbacks.stats({ fps: this.frameInterval === null ? null : 1000 / this.frameInterval, drawMs, faces });
+        this.lastStatsTime = timestamp;
+      }
+      clearTimeout(this.statsIdle);
+      // The viewport redraws on demand. Stop reporting a frame rate when it is quiet.
+      this.statsIdle = setTimeout(() => {
+        this.lastFrameTime = null;
+        if (this.frameInterval === null) return;
+        this.frameInterval = null;
+        this.callbacks.stats({ fps: null, drawMs, faces });
+      }, STATS_IDLE_MS);
     }
 
     draw() {
@@ -402,7 +425,7 @@
       const faces = [];
       const model = this.preview?.repositioned || this.paths;
       for (const entry of [...model, ...this.attachments]) {
-        const selected = entry.id && (entry.id === this.selected || this.selectedPipes?.has(entry.id));
+        const selected = entry.id && (entry.id === this.selected || this.selectedParts?.has(entry.id));
         for (const tube of entry.paths) {
           if (selected && tube.points) {
             const points = tube.points.map(camera.point);
@@ -416,10 +439,12 @@
       }
       faces.sort((a, b) => a.depth - b.depth);
       this.drawFaces(ctx, faces);
+      let renderedFaces = faces.length;
       if (majorStep !== null) this.drawOrigin(ctx, camera, majorStep);
       if (this.preview?.paths) {
         const next = [];
         for (const tube of this.preview.paths) tubeFaces(tube, camera, next, "preview");
+        renderedFaces += next.length;
         next.sort((a, b) => a.depth - b.depth);
         ctx.globalAlpha = 0.59;
         this.drawFaces(ctx, next);
@@ -435,6 +460,7 @@
       this.drawSelection(ctx, camera);
       if (this.transformPivot) this.drawTransformPivot(ctx, camera);
       this.drawAxes(ctx, camera);
+      return renderedFaces;
     }
 
     drawFaces(ctx, faces) {
@@ -602,7 +628,7 @@
     drawSelection(ctx, camera) {
       const theme = this.theme;
       const item = this.scene.items.get(this.selected);
-      if (!item || this.placing || this.selectedPipes?.size > 1 || this.width < 310) return;
+      if (!item || this.placing || this.selectedParts?.size > 1 || this.width < 310) return;
       const portA = item.ports[0].point;
       const portB = item.ports.at(-1).point;
       const [x1, y1] = camera.point(portA);
@@ -643,10 +669,10 @@
       circle(ctx, ...origin, 2.4, theme.neutral);
     }
 
-    hit(x, y, pipesOnly = false) {
+    hit(x, y, partsOnly = false) {
       const camera = this.camera();
       let closest = null;
-      if (!pipesOnly && (this.markers || this.placing)) {
+      if (!partsOnly && (this.markers || this.placing)) {
         const portTargets = [...this.scene.targets.filter(port => !port.anchor), ...this.scene.targets.filter(port => port.anchor)];
         for (const port of portTargets) {
           const center = camera.point(port.point);
@@ -657,15 +683,14 @@
         }
       }
       if (closest) return closest;
-      if (!pipesOnly && this.markers && !this.placing) {
+      if (!partsOnly && this.markers && !this.placing) {
         for (const anchor of this.scene.anchors.values()) {
           const point = camera.point(anchor.point);
           if (Math.hypot(x - point[0], y - point[1]) <= 9) return { kind: "anchor", id: anchor.definition.id };
         }
       }
       let component = null;
-      for (const { id, item, paths } of this.paths) {
-        if (pipesOnly && item.part.kind !== "pipe") continue;
+      for (const { id, paths } of this.paths) {
         for (const tube of paths) {
           const points = (tube.points || [tube.point, tube.point]).map(camera.point);
           for (let i = 1; i < points.length; i++) {

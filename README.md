@@ -30,6 +30,8 @@ When the grid is enabled, its minor spacing changes by powers of ten as you
 zoom, starting at 1 mm. Major lines appear every ten minor intervals. The
 status bar shows the current minor spacing. Every grid plane passes through
 the world origin (0, 0, 0).
+The status bar also shows the viewport's redraw rate, draw time, and face
+count. It reads **Idle** when the viewport stops redrawing.
 The origin axes extend one major interval. X is red, Y is green, and Z is blue.
 Use the sun or moon button in the header to switch themes. The browser
 remembers your choice.
@@ -52,9 +54,10 @@ Select a placed pipe and choose **Colour** to open the 216-swatch hexagon.
 You can also enter three-digit hex using 0, 3, 6, 9, C or F per channel.
 Select the centre swatch for the default colour. Project backups retain
 layers, visibility, and pipe colours.
-Hold **Ctrl** or **Cmd** and click pipes to toggle them in the selection.
-Choose **Change colour** to apply one colour to the selection. Undo restores
-their individual colours together.
+Hold **Ctrl** or **Cmd** and click pipes or fittings to toggle them in the
+selection. Choose a **Layer** in the inspector to move the selection together.
+**Change colour** applies to pipes in the selection. Undo restores a batch
+change in one step.
 
 ## Move and rotate placed parts
 
