@@ -206,7 +206,8 @@ svg { display: block; width: 100%; height: 100%; }
 .panel-icon { width: 32px; height: 32px; margin-top: -1px; border-color: var(--border); background: var(--card); }
 .parts-tools { display: flex; flex-direction: column; gap: 11px; padding: 0 14px 13px; }
 .segments { display: flex; align-items: center; gap: 3px; padding: 3px; border: 1px solid var(--border); background: var(--panel-deep); border-radius: 8px; }
-.segments.two button { flex: 1; }
+#palette-tabs button { flex: 1; min-width: 0; padding-inline: 4px; white-space: normal; }
+#palette-tabs button[data-tab="threaded"] { flex-grow: 1.4; }
 .segments button { background: transparent; border-color: transparent; color: var(--muted); min-height: 32px; padding: 5px 10px; border-radius: 5px; font-size: .85rem; font-weight: 600; }
 .segments button [data-icon] { width: 16px; height: 16px; }
 .segments button:hover { background: var(--layer); color: var(--text); }
@@ -507,6 +508,7 @@ svg { display: block; width: 100%; height: 100%; }
   .parts-scroll .parts-group + .parts-group { margin-top: 10px; }
 }
 @media (max-width: 1150px) {
+  #palette-tabs [data-icon] { display: none; }
   .workspace { grid-template-columns: 218px minmax(0, 1fr) 267px; }
   .panel-heading { padding-inline: 13px; }
   .parts-tools { padding-inline: 11px; }
@@ -577,6 +579,8 @@ svg { display: block; width: 100%; height: 100%; }
   .panel-icon { width: 28px; height: 28px; }
   .parts-tools, .parts-scroll, .inspector-scroll { padding-inline: 6px; }
   #palette-tabs button { padding-inline: 3px; gap: 4px; font-size: .8rem; }
+  #palette-tabs { display: grid; grid-template-columns: 1fr 1fr; }
+  #palette-tabs button[data-tab="threaded"] { grid-column: 1 / -1; }
   #palette-tabs [data-icon], .part-card .part-end { display: none; }
   .part-card { gap: 6px; padding-inline: 4px; }
   .part-info strong { font-size: .81rem; }

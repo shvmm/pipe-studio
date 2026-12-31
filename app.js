@@ -697,7 +697,10 @@
       ? [...new Set(item.ports.map(port => "Ø" + M.number(scene.maps.pipes.get(port.pipeId).diameter)))].join(" / ") + " mm · " + plural(item.ports.length, "port")
       : M.CONNECTIONS[item.connection] + " · Ø" + M.number(scene.maps.pipes.get(item.pipeId).diameter) + " mm";
     if (pipe && item.parentId) subtitle += " · Fork";
-    return '<button class="part-card" aria-pressed="' + active + '" ' + attributes + ">" +
+    const installs = attributes.includes('data-action="finalize"');
+    if (installs) subtitle += " · Finalize";
+    const state = installs ? ' aria-haspopup="dialog" aria-controls="final-dialog"' : ' aria-pressed="' + active + '"';
+    return '<button class="part-card"' + state + " " + attributes + ">" +
       iconBox(shape, entityTone(type, item)) +
       '<span class="part-info"><strong>' + html(item.name) + "</strong><small>" + html(subtitle) + "</small></span>" +
       (attributes.includes('data-action="start"') ? '<span class="part-end">' + icon("plus") + "</span>" : "") + "</button>";
@@ -706,12 +709,20 @@
   function renderPalette() {
     for (const button of $("#palette-tabs").querySelectorAll("button")) button.setAttribute("aria-pressed", button.dataset.tab === palette);
     const filter = $("#palette-filter").value.trim().toLocaleLowerCase();
-    const matches = [...scene.maps[palette].values()].filter(item => [item.name, item.description, item.shape].some(text => text?.toLocaleLowerCase().includes(filter)));
+    const matches = catalogRows(palette).filter(({ entity }) =>
+      [entity.name, entity.description, entity.shape].some(text => text?.toLocaleLowerCase().includes(filter)));
     const section = (label, list) => list.length ? '<section class="parts-group"><h3 class="section-label">' + label + "</h3>" +
-      list.map(item => paletteCard(palette, item, 'data-action="start" data-kind="' + (palette === "pipes" ? "pipe" : "fitting") + '" data-id="' + html(item.id) + '"',
-        draft?.entityId === item.id && draft?.kind === (palette === "pipes" ? "pipe" : "fitting"))).join("") + "</section>" : "";
+      list.map(({ type, entity }) => {
+        const kind = type === "pipes" ? "pipe" : "fitting";
+        const id = ' data-id="' + html(entity.id) + '"';
+        const controls = type === "attachments" ? 'data-action="finalize"' + id :
+          'data-action="start" data-kind="' + kind + '"' + id;
+        return paletteCard(type, entity, controls, type !== "attachments" && draft?.entityId === entity.id && draft?.kind === kind);
+      }).join("") + "</section>" : "";
     $("#palette-list").innerHTML = matches.length ? (palette === "pipes" ? section("Pipe sizes", matches) :
-      section("Fundamental", matches.filter(item => item.category === "fundamental")) + section("Specialized", matches.filter(item => item.category === "specialized"))) :
+      section("Fundamental", matches.filter(({ type, entity }) => type === "fittings" && entity.category === "fundamental")) +
+      section("Specialized", matches.filter(({ type, entity }) => type === "fittings" && entity.category === "specialized")) +
+      section("End attachments", matches.filter(({ type }) => type === "attachments"))) :
       '<p class="empty-text">' + (filter ? "No matching parts." : "Add parts from the catalog.") + "</p>";
   }
 
@@ -941,10 +952,10 @@
     return hasThreads ? "threaded" : "fittings";
   }
 
-  function catalogRows() {
-    const types = catalog.tab === "pipes" ? ["pipes"] : ["fittings", "attachments"];
+  function catalogRows(tab = catalog.tab) {
+    const types = tab === "pipes" ? ["pipes"] : ["fittings", "attachments"];
     return types.flatMap(type => [...scene.maps[type].values()]
-      .filter(entity => catalogTab(type, entity) === catalog.tab)
+      .filter(entity => catalogTab(type, entity) === tab)
       .map(entity => ({ type, entity })));
   }
 
@@ -1499,7 +1510,7 @@
     $("#final-project-name").textContent = project.name;
     $("#final-body").innerHTML = metrics +
       '<p class="note">' + (stats.pipeCount ? "Stock total allocates one stock length to each placed pipe cut." : "Place pipes to calculate a cut and stock total.") + "</p>" +
-      '<section class="final-section"><h3>Install attachments</h3>' +
+      '<section class="final-section" id="final-attachments"><h3>Install attachments</h3>' +
       (attachmentRows || '<p class="note">There are no ports with a compatible catalog attachment.</p>') + "</section>" +
       '<details class="final-section" open><summary>Pipe cut list (' + stats.pipeCount + ")</summary>" +
       (pipes.length ? table(["ID", "Pipe", "Exposed", "Cut", "Stock"], pipes) : '<p class="note">No pipes placed.</p>') + "</details>" +
@@ -1507,6 +1518,26 @@
       (fittings.length ? table(["Entity", "Type", "Count"], fittings) : '<p class="note">No fittings or attachments installed.</p>') + "</details>" +
       '<details class="final-section" open><summary>Open ports and warnings (' + unresolved.length + ")</summary>" +
       (unresolved.length ? '<ul class="issue-list final-issues">' + unresolved.join("") + "</ul>" : '<p class="note">No open ports or pipe overlaps found.</p>') + "</details>";
+  }
+
+  function openFinal(attachmentId) {
+    renderFinal();
+    finalDialog.showModal();
+    const attachment = scene.maps.attachments.get(attachmentId);
+    if (!attachment) return;
+
+    const section = $("#final-attachments");
+    const compatible = [...section.querySelectorAll("[data-attach-port]")].filter(select =>
+      [...select.options].some(choice => choice.value === attachmentId));
+    const control = compatible.find(select => select.dataset.attachPort === activeTarget) || compatible[0];
+    const note = document.createElement("p");
+    note.className = control ? "note" : "note warning";
+    note.tabIndex = -1;
+    note.textContent = control ? "Choose " + attachment.name + " on a compatible port." :
+      "Place a fitting with a compatible port to install " + attachment.name + ".";
+    section.querySelector("h3").after(note);
+    (control || note).focus({ preventScroll: true });
+    section.scrollIntoView({ block: "nearest" });
   }
 
   function setAttachment(portKey, entityId) {
@@ -1950,7 +1981,7 @@
       case "add-port": modifyPorts("add"); break;
       case "delete-port": modifyPorts("delete", data.port); break;
       case "template-ports": modifyPorts("template"); break;
-      case "finalize": renderFinal(); finalDialog.showModal(); break;
+      case "finalize": openFinal(data.id); break;
       case "export-pdf": savePdf(); break;
       case "close-dialog": button.closest("dialog")?.close(); break;
       case "remove-part": removePart(); break;
