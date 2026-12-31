@@ -278,9 +278,10 @@
       this.queue();
     }
 
-    setScene(scene, { selected, target, preview, placing, anchorPreview, positioningAnchor, transformPivot } = {}) {
+    setScene(scene, { selected, selectedPipes, target, preview, placing, anchorPreview, positioningAnchor, transformPivot } = {}) {
       this.scene = scene;
       this.selected = selected;
+      this.selectedPipes = selectedPipes;
       this.target = target;
       this.preview = preview;
       this.placing = placing;
@@ -401,7 +402,7 @@
       const faces = [];
       const model = this.preview?.repositioned || this.paths;
       for (const entry of [...model, ...this.attachments]) {
-        const selected = entry.id && entry.id === this.selected;
+        const selected = entry.id && (entry.id === this.selected || this.selectedPipes?.has(entry.id));
         for (const tube of entry.paths) {
           if (selected && tube.points) {
             const points = tube.points.map(camera.point);
@@ -601,7 +602,7 @@
     drawSelection(ctx, camera) {
       const theme = this.theme;
       const item = this.scene.items.get(this.selected);
-      if (!item || this.placing || this.width < 310) return;
+      if (!item || this.placing || this.selectedPipes?.size > 1 || this.width < 310) return;
       const portA = item.ports[0].point;
       const portB = item.ports.at(-1).point;
       const [x1, y1] = camera.point(portA);
@@ -642,11 +643,11 @@
       circle(ctx, ...origin, 2.4, theme.neutral);
     }
 
-    hit(x, y) {
+    hit(x, y, pipesOnly = false) {
       const camera = this.camera();
-      const portTargets = [...this.scene.targets.filter(port => !port.anchor), ...this.scene.targets.filter(port => port.anchor)];
       let closest = null;
-      if (this.markers || this.placing) {
+      if (!pipesOnly && (this.markers || this.placing)) {
+        const portTargets = [...this.scene.targets.filter(port => !port.anchor), ...this.scene.targets.filter(port => port.anchor)];
         for (const port of portTargets) {
           const center = camera.point(port.point);
           if (camera.eye && camera.distance - center[2] < camera.near) continue;
@@ -656,14 +657,15 @@
         }
       }
       if (closest) return closest;
-      if (this.markers && !this.placing) {
+      if (!pipesOnly && this.markers && !this.placing) {
         for (const anchor of this.scene.anchors.values()) {
           const point = camera.point(anchor.point);
           if (Math.hypot(x - point[0], y - point[1]) <= 9) return { kind: "anchor", id: anchor.definition.id };
         }
       }
       let component = null;
-      for (const { id, paths } of this.paths) {
+      for (const { id, item, paths } of this.paths) {
+        if (pipesOnly && item.part.kind !== "pipe") continue;
         for (const tube of paths) {
           const points = (tube.points || [tube.point, tube.point]).map(camera.point);
           for (let i = 1; i < points.length; i++) {
@@ -734,7 +736,8 @@
         if (event.type !== "pointerup" || event.button !== 0 || wasDragging) return;
         const rect = canvas.getBoundingClientRect();
         const point = { x: event.clientX - rect.left, y: event.clientY - rect.top };
-        this.callbacks.pick?.(this.hit(point.x, point.y), point);
+        const extend = (event.ctrlKey || event.metaKey) && !this.placing && canvas.dataset.positioningAnchor !== "true";
+        this.callbacks.pick?.(this.hit(point.x, point.y, extend), point, extend);
       };
       canvas.addEventListener("pointerup", release);
       canvas.addEventListener("pointercancel", release);

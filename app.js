@@ -99,6 +99,7 @@
   project ||= M.exampleProject();
   let scene = M.resolve(project);
   let selected = restored ? (project.layout.parts[0]?.id || null) : "p3";
+  const selectedPipes = new Set();
   let activeTarget = null;
   let draft = null;
   let anchorDraft = null;
@@ -127,8 +128,12 @@
   const smallDialog = $("#small-dialog");
 
   const viewport = new M.Viewport($("#scene"), {
-    pick(hit, point) {
+    pick(hit, point, extend) {
       if (transformDraft) return;
+      if (extend) {
+        if (hit?.kind === "part") selectPart(hit.id, { extend: true });
+        return;
+      }
       if (positioningAnchor()) setAnchorPosition(hit, point);
       else if (hit?.kind === "port") chooseTarget(hit.key);
       else if (hit?.kind === "anchor" && !draft) selectAnchor(hit.id);
@@ -228,6 +233,10 @@
 
   function reconcile() {
     if (selected && !scene.items.has(selected)) selected = null;
+    if (selectedPipes.size) {
+      for (const id of selectedPipes) if (!visiblePipe(id)) selectedPipes.delete(id);
+      if (!selectedPipes.has(selected)) selected = [...selectedPipes].at(-1) || null;
+    }
     placementLayerId = placementLayer();
     if (draft && !scene.layers.has(draft.layerId)) draft.layerId = placementLayerId;
     if (anchorDraft?.layerId && !scene.layers.has(anchorDraft.layerId)) {
@@ -298,26 +307,51 @@
         return;
       }
       anchorDraft = null;
+      selectedPipes.clear();
       selected = port.item?.part.id || null;
     }
     render();
   }
 
-  function selectPart(partId) {
-    selected = partId;
+  function visiblePipe(id) {
+    const item = scene.items.get(id);
+    return item?.part.kind === "pipe" && scene.layers.get(item.layerId).visible;
+  }
+
+  function pipeSelection() {
+    return selectedPipes.size ? [...selectedPipes] : scene.items.get(selected)?.part.kind === "pipe" ? [selected] : [];
+  }
+
+  function selectPart(partId, { extend = false, keepList = false } = {}) {
+    if (extend) {
+      if (!visiblePipe(partId)) return;
+      if (!selectedPipes.size && visiblePipe(selected)) selectedPipes.add(selected);
+      if (selectedPipes.has(partId)) {
+        selectedPipes.delete(partId);
+        if (selected === partId) selected = [...selectedPipes].at(-1) || null;
+      } else {
+        selectedPipes.add(partId);
+        selected = partId;
+      }
+    } else {
+      selectedPipes.clear();
+      selected = partId;
+    }
     activeTarget = null;
     draft = null;
     anchorDraft = null;
     transformDraft = null;
-    inspector = "selection";
-    $("#inspector-body").scrollTop = 0;
+    inspector = keepList ? "layout" : "selection";
+    if (!keepList) $("#inspector-body").scrollTop = 0;
     render();
+    if (keepList) $("#inspector-body").querySelector('[data-action="select-part"][data-id="' + partId + '"]')?.focus({ preventScroll: true });
   }
 
   function startPlacement(kind, entityId) {
     const entity = scene.maps[kind === "pipe" ? "pipes" : "fittings"].get(entityId);
     if (!entity) return;
     const target = targetPort(draft?.target || activeTarget) || targetPort(chooseDefaultTarget(kind, entity));
+    selectedPipes.clear();
     anchorDraft = null;
     transformDraft = null;
     draft = {
@@ -347,6 +381,7 @@
       ports: [0, 100].map(separation => ({ id: M.id(), direction, offsetDirection, separation })),
     };
     anchorExpanded = anchorDraft.ports[1].id;
+    selectedPipes.clear();
     selected = null;
     activeTarget = null;
     draft = null;
@@ -370,6 +405,7 @@
       anchorExpanded = null;
       $("#inspector-body").scrollTop = 0;
     }
+    selectedPipes.clear();
     selected = null;
     draft = null;
     transformDraft = null;
@@ -704,6 +740,7 @@
     const showAnchor = anchor && scene.layers.get(anchor.definition.layerId ?? M.DEFAULT_LAYER.id).visible;
     viewport.setScene(M.visibleScene(scene), {
       selected: draft ? null : selected,
+      selectedPipes: draft ? null : selectedPipes,
       preview, target: draft?.target || activeTarget || (scene.originAvailable && !scene.anchors.size ? M.ORIGIN.key : null),
       placing: !!draft,
       anchorPreview: showAnchor ? anchor : null,
@@ -938,18 +975,22 @@
   }
 
   function renderOutliner() {
-    const rows = [...scene.items.values()].map(item => '<button class="layout-row ' + (selected === item.part.id ? "active" : "") +
+    const rows = [...scene.items.values()].map(item => {
+      const active = selected === item.part.id || selectedPipes.has(item.part.id);
+      return '<button class="layout-row ' + (active ? "active" : "") + '" aria-pressed="' + active +
       '" data-action="select-part" data-id="' + html(item.part.id) + '">' +
       iconBox(item.part.kind === "pipe" ? "pipe" : item.entity.shape, entityTone(item.part.kind === "pipe" ? "pipes" : "fittings", item.entity)) +
       "<span><strong>" + html(item.label + " · " + item.entity.name) + "</strong><small>" +
       html((item.part.kind === "pipe" ? M.mm(item.span) + " exposed" : plural(item.ports.length, "port")) +
-      " · " + layerLabel(scene.layers.get(item.layerId))) + "</small></span></button>");
+      " · " + layerLabel(scene.layers.get(item.layerId))) + "</small></span></button>";
+    });
     for (const anchor of scene.anchors.values()) {
       rows.push('<button class="layout-row" data-action="select-anchor" data-id="' + html(anchor.definition.id) + '">' +
         iconBox("anchor", "specialized") + "<span><strong>" + html(anchor.label) + "</strong><small>" +
         html(plural(anchor.ports.length, "start port") + " · " + layerLabel(scene.layers.get(anchor.layerId))) + "</small></span></button>");
     }
-    return rows.length ? '<div class="layout-list">' + rows.join("") + "</div>" : '<p class="empty-text">Placed parts will appear here.</p>';
+    const batch = selectedPipes.size > 1 ? renderPipeBatch() : "";
+    return rows.length ? batch + '<div class="layout-list">' + rows.join("") + "</div>" : '<p class="empty-text">Placed parts will appear here.</p>';
   }
 
   function renderInspector() {
@@ -958,7 +999,7 @@
       inspector === "layout" ? "Placed components and anchors" : "Dimensions and connections";
     $('[data-action="toggle-layout"]').setAttribute("aria-pressed", inspector === "layout");
     $("#inspector-body").innerHTML = inspector === "layout" ? renderOutliner() : draft ? renderDraft() : anchorDraft ? renderAnchorEditor() :
-      transformDraft ? renderTransform(item) : item ? renderSelected(item) :
+      transformDraft ? renderTransform(item) : selectedPipes.size > 1 ? renderPipeBatch() : item ? renderSelected(item) :
       '<div class="help-box"><strong>' + (scene.items.size || scene.anchors.size ? "Select a component" : "Origin is ready") + '</strong><p class="note">' +
       (scene.items.size || scene.anchors.size ? "Select a port in the layout to start or continue a run." :
         "Choose a pipe or fitting to start a layout at X 0, Y 0, Z 0.") + "</p></div>";
@@ -1049,6 +1090,9 @@
     $("#scene-count").textContent = plural(scene.items.size, "component");
     $("#port-count").textContent = plural(scene.open.length, "open port");
     $("#port-count").classList.toggle("open-port-count", !!scene.open.length);
+    const selectionCount = draft ? 0 : pipeSelection().length;
+    $("#pipe-selection-count").textContent = selectionCount ? plural(selectionCount, "pipe") + " selected" : "";
+    $("#pipe-selection-count").hidden = !selectionCount;
     $("#blank-hint").hidden = scene.items.size > 0 || scene.anchors.size > 0 || !!draft || !!anchorDraft;
     $('[data-action="new-anchor"]').setAttribute("aria-pressed", String(positioningAnchor()));
     const saveStatus = $("#save-status");
@@ -1726,7 +1770,21 @@
   }
 
   function colourSwatch(colour) {
-    return '<span class="pipe-swatch"' + (colour ? ' style="--pipe-swatch:' + html(colour) + '"' : "") + ' aria-hidden="true"></span>';
+    return '<span class="pipe-swatch' + (colour === null ? " mixed" : "") + '"' +
+      (colour ? ' style="--pipe-swatch:' + html(colour) + '"' : "") + ' aria-hidden="true"></span>';
+  }
+
+  function commonPipeColour(ids) {
+    const colours = ids.map(id => scene.items.get(id).part.colour?.toLowerCase() || "");
+    return colours.every(colour => colour === colours[0]) ? colours[0] : null;
+  }
+
+  function renderPipeBatch() {
+    const colour = commonPipeColour(pipeSelection());
+    return '<div class="inspector-card pipe-batch"><h3>' + html(plural(selectedPipes.size, "pipe") + " selected") +
+      '</h3><div class="pipe-colour-control">' + colourSwatch(colour) +
+      action("pipe-colour", "Change colour", "", "small", 'aria-haspopup="dialog"') +
+      (colour === null ? '<span class="note">Mixed colours</span>' : "") + "</div></div>";
   }
 
   function pipeColourPalette() {
@@ -1735,23 +1793,28 @@
     for (const [red, r] of digits.entries()) {
       for (const [green, g] of digits.entries()) {
         for (const [blue, b] of digits.entries()) {
-          const light = Math.max(red, green, blue);
-          const chroma = light - Math.min(red, green, blue);
-          const hue = !chroma ? red : light === red ? ((green - blue) / chroma + 6) % 6 :
-            light === green ? (blue - red) / chroma + 2 : (red - green) / chroma + 4;
-          colours[Math.floor(hue)].push({ hex: "#" + r + g + b, chroma, light, hue });
+          const maximum = Math.max(red, green, blue);
+          const minimum = Math.min(red, green, blue);
+          const chroma = maximum - minimum;
+          const hue = !chroma ? red : maximum === red ? ((green - blue) / chroma + 6) % 6 :
+            maximum === green ? (blue - red) / chroma + 2 : (red - green) / chroma + 4;
+          colours[Math.floor(hue)].push({ hex: "#" + r + g + b, chroma, minimum, hue });
         }
       }
     }
-    for (const sector of colours) sector.sort((a, b) => a.chroma - b.chroma || a.light - b.light || a.hue - b.hue);
+    // The outer ring runs back toward its vertex. End it on the pure corner hue.
+    for (const sector of colours) sector.sort((a, b) =>
+      a.chroma - b.chroma || a.minimum - b.minimum || (a.chroma === 5 ? b.hue - a.hue : a.hue - b.hue));
     const rays = [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]];
     const cells = [{ q: 0, r: 0, hex: "" }];
     for (let ring = 1; ring <= 8; ring++) {
       for (const [sector, start] of rays.entries()) {
         const end = rays[(sector + 1) % rays.length];
-        for (let offset = 0; offset < ring; offset++) {
+        for (let index = 0; index < ring; index++) {
+          // Snake between rings so a hue run stays adjacent even when it crosses a row.
+          const offset = ring % 2 ? index : ring - 1 - index;
           const [q, r] = start.map((value, axis) => (ring - offset) * value + offset * end[axis]);
-          const { hex } = colours[sector][ring * (ring - 1) / 2 + offset];
+          const { hex } = colours[sector][ring * (ring - 1) / 2 + index];
           cells.push({ q, r, hex });
         }
       }
@@ -1760,33 +1823,41 @@
   }
 
   function showPipeColour() {
-    const part = scene.items.get(selected)?.part;
-    if (part?.kind !== "pipe") return;
-    const current = part.colour?.toLowerCase() || "";
+    const ids = pipeSelection();
+    if (!ids.length) return;
+    const selectedIds = new Set(ids);
+    const current = commonPipeColour(ids);
     const swatches = pipeColourPalette().map(({ q, r, hex }) => {
       const name = hex ? hex.toUpperCase() : "Default pipe colour";
       return '<button type="button" class="colour-cell" data-action="choose-pipe-colour" data-colour="' + hex +
         '" data-colour-q="' + q + '" data-colour-r="' + r + '" aria-pressed="' + (hex === current) +
-        '" aria-label="' + name + '" title="' + name + '" tabindex="' + (hex === current ? 0 : -1) +
+        '" aria-label="' + name + '" title="' + name + '" tabindex="' + (hex === (current ?? "") ? 0 : -1) +
         '" style="--swatch-x:' + (100 * (8.5 + q + r / 2) / 17) + '%;--swatch-y:' + (100 * (13 + 1.5 * r) / 26) + "%;" +
         (hex ? "--cell-colour:" + hex : "") + '"></button>';
     }).join("");
-    showSmall("Pipe colour", '<div id="pipe-colour-grid" class="pipe-colour-grid" role="group" aria-label="216 pipe colours">' +
+    const title = ids.length > 1 ? "Colour for " + plural(ids.length, "pipe") : "Pipe colour";
+    showSmall(title, '<div id="pipe-colour-grid" class="pipe-colour-grid" role="group" aria-label="216 pipe colours">' +
       swatches + '</div><div class="pipe-colour-control"><span id="colour-preview">' + colourSwatch(current) + "</span>" +
-      field("Hex colour", textInput("pipe-colour-value", current, 4, 'id="pipe-colour-value" placeholder="#36C" spellcheck="false"')) +
+      field("Hex colour", textInput("pipe-colour-value", current ?? "", 4, 'id="pipe-colour-value" placeholder="#36C" spellcheck="false"' +
+        (current === null ? " data-colour-mixed" : ""))) +
       "</div>", "Apply colour", form => {
-      const colour = form.elements.namedItem("pipe-colour-value").value.trim().toLowerCase();
+      const input = form.elements.namedItem("pipe-colour-value");
+      if (input.hasAttribute("data-colour-mixed")) throw new Error("Choose a colour or select the centre swatch for Default.");
+      const colour = input.value.trim().toLowerCase();
       if (colour && !M.isPipeColour(colour)) throw new Error("Use #RGB with digits 0, 3, 6, 9, C or F.");
       if (colour === current) return;
       mutate(next => {
-        const edited = next.layout.parts.find(item => item.id === part.id);
-        if (colour) edited.colour = colour;
-        else delete edited.colour;
+        for (const part of next.layout.parts) {
+          if (!selectedIds.has(part.id)) continue;
+          if (colour) part.colour = colour;
+          else delete part.colour;
+        }
       });
     });
   }
 
   function syncPipeColour(value) {
+    $("#pipe-colour-value").removeAttribute("data-colour-mixed");
     const colour = value.trim().toLowerCase();
     const valid = M.isPipeColour(colour);
     $("#colour-preview").innerHTML = colourSwatch(valid ? colour : "");
@@ -1970,7 +2041,7 @@
   }
 
   function removePart() {
-    if (!selected) return;
+    if (!selected || selectedPipes.size > 1) return;
     const item = scene.items.get(selected);
     const remove = M.branchIds(project.layout.parts, selected);
     const text = remove.size === 1 ? "Remove " + item.label + " · " + item.entity.name + "?" :
@@ -1982,6 +2053,7 @@
       }, () => {
         activeTarget = item.part.mount ? M.mountKey(item.part.mount) : M.ORIGIN.key;
         selected = item.part.mount?.partId || null;
+        selectedPipes.clear();
         draft = null;
         const anchor = scene.anchors.get(item.part.mount?.anchorId);
         anchorDraft = anchor ? M.clone(anchor.definition) : null;
@@ -1996,6 +2068,7 @@
   function resetLayout(next, nextScene = M.resolve(next)) {
     replace(next, () => {
       selected = next.layout.parts[0]?.id || null;
+      selectedPipes.clear();
       activeTarget = null;
       draft = null;
       anchorDraft = null;
@@ -2114,7 +2187,11 @@
         $("#palette-filter").value = "";
         renderPalette();
         break;
-      case "select-part": selectPart(data.id); break;
+      case "select-part": {
+        const extend = event.ctrlKey || event.metaKey;
+        selectPart(data.id, { extend, keepList: extend });
+        break;
+      }
       case "select-anchor": selectAnchor(data.id); break;
       case "target": chooseTarget(data.target); break;
       case "transform": startTransform(); break;

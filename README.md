@@ -52,6 +52,9 @@ Select a placed pipe and choose **Colour** to open the 216-swatch hexagon.
 You can also enter three-digit hex using 0, 3, 6, 9, C or F per channel.
 Select the centre swatch for the default colour. Project backups retain
 layers, visibility, and pipe colours.
+Hold **Ctrl** or **Cmd** and click pipes to toggle them in the selection.
+Choose **Change colour** to apply one colour to the selection. Undo restores
+their individual colours together.
 
 ## Move and rotate placed parts
 
