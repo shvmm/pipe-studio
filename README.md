@@ -117,9 +117,7 @@ to cycle to the next distinct roll or **Shift+R** to cycle back. **Q** and
   thread. The parts picker uses the same sections as the catalog.
 - Catalog connections are **Socket**, **Male thread**, and **Female thread**.
   A socket accepts a matching bare pipe end. Male and female threads mate at
-  the same diameter. A spigot is a plain, unthreaded insert that fits into a
-  socket. Saved spigots appear as **Legacy plain insert** and retain their
-  original compatibility.
+  the same diameter. Use a pipe segment wherever the layout needs a plain end.
 - **Hot/cold mixer with shower** has two male inlets 150 mm apart, a male
   shower outlet 150 mm above their midpoint, and an integral tap.
   **4-way diverter** has female hot and cold inlets, male shower and spout

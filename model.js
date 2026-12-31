@@ -27,7 +27,6 @@
   }));
   const DIRECTION = Object.fromEntries(DIRECTIONS.map(dir => [dir.key, dir]));
   const CONNECTIONS = { socket: "Socket", male: "Male thread", female: "Female thread" };
-  const LEGACY_INSERT = "spigot";
   const SHAPES = {
     coupler: "Coupler", elbow45: "45° elbow", elbow90: "90° elbow", tee: "Tee", cross: "Cross",
     reducer: "Reducer", bend: "90° bend", crossover: "Crossover", cap: "Cap", threaded: "Threaded elbow",
@@ -78,8 +77,7 @@
   const positionMm = value => Number.isInteger(value) && Math.abs(value) <= 1e7;
   const has = (object, property) => Object.hasOwn(object, property);
   const must = (condition, message) => { if (!condition) throw new Error(message); };
-  const validConnection = connection => has(CONNECTIONS, connection) || connection === LEGACY_INSERT;
-  const connectionLabel = connection => connection === LEGACY_INSERT ? "Legacy plain insert" : CONNECTIONS[connection] || "Pipe end";
+  const connectionLabel = connection => CONNECTIONS[connection] || "Pipe end";
 
   function basis(axis) {
     const reference = Math.abs(axis[2]) > 0.99 ? [0, 1, 0] : [0, 0, 1];
@@ -232,10 +230,8 @@
 
   function compatible(first, second) {
     if (first.diameter !== second.diameter) return false;
-    // Saved catalogs may still have a plain insert, which mates like a bare pipe end.
-    const plainEnd = connection => connection === "pipe" || connection === LEGACY_INSERT;
-    return (first.connection === "socket" && plainEnd(second.connection)) ||
-      (second.connection === "socket" && plainEnd(first.connection)) ||
+    return (first.connection === "socket" && second.connection === "pipe") ||
+      (second.connection === "socket" && first.connection === "pipe") ||
       (first.connection === "male" && second.connection === "female") ||
       (second.connection === "male" && first.connection === "female");
   }
@@ -365,7 +361,7 @@
       must(positiveMm(pipe.diameter) && positiveMm(pipe.stock), pipe.name + " needs a diameter and stock length in positive whole millimeters.");
     }
     for (const attachment of maps.attachments.values()) {
-      must(maps.pipes.has(attachment.pipeId) && validConnection(attachment.connection) && has(ATTACHMENT_SHAPES, attachment.shape),
+      must(maps.pipes.has(attachment.pipeId) && has(CONNECTIONS, attachment.connection) && has(ATTACHMENT_SHAPES, attachment.shape),
         attachment.name + " needs a valid pipe size, connection and shape.");
     }
     for (const fitting of maps.fittings.values()) {
@@ -375,7 +371,7 @@
       for (const port of fitting.ports) {
         const label = fitting.name + " · " + (port?.name || "port");
         must(port && isId(port.id) && !portIds.has(port.id) && isText(port.name, 42), label + " needs a unique port ID and name.");
-        must(maps.pipes.has(port.pipeId) && has(DIRECTION, port.direction) && validConnection(port.connection), label + " has an invalid size, direction or connection.");
+        must(maps.pipes.has(port.pipeId) && has(DIRECTION, port.direction) && has(CONNECTIONS, port.connection), label + " has an invalid size, direction or connection.");
         const position = port.position;
         must(position && ["mm", "diameters"].includes(position.unit) && Array.isArray(position.coordinates) &&
           position.coordinates.length === 3 && position.coordinates.every(v => Number.isFinite(v) && Math.abs(v) <= 1e5 &&

@@ -1246,12 +1246,6 @@
       option(pipe.id, pipe.name + " · " + M.mm(pipe.stock) + " stock", selectedId)).join("") : option("", "Add a pipe size first");
   }
 
-  function connectionOptions(selected) {
-    const legacy = Object.hasOwn(M.CONNECTIONS, selected) ? "" :
-      '<option value="' + html(selected) + '" selected disabled>' + html(M.connectionLabel(selected)) + "</option>";
-    return legacy + options(Object.entries(M.CONNECTIONS), selected);
-  }
-
   function attachmentOptions(port) {
     const diameter = scene.maps.pipes.get(port.pipeId)?.diameter;
     return [...scene.maps.attachments.values()]
@@ -1306,7 +1300,7 @@
       source("Port name", "name", field("Port name", textInput(prefix + "name", port.name, 42))) +
       (catalog.portGroups ? "" : source("Pipe size", "pipeId", select("Pipe size", "pipe", pipeOptions(port.pipeId), canSize ? 'data-reload-port="true"' : "disabled"))) + "</div>" +
       '<div class="field-row">' + source("Connection", "connection", select("Connection", "connection",
-        connectionOptions(port.connection), 'data-reload-port="true"')) +
+        options(Object.entries(M.CONNECTIONS), port.connection), 'data-reload-port="true"')) +
       source("Outward direction", "direction", select("Outward direction", "direction", directionOptions(port.direction))) + "</div>" +
       source("Suggested attachment", "suggestedAttachmentId", select("Suggested attachment", "attachment",
         option("", "None", port.suggestedAttachmentId || "") + attachmentOptions(port))) +
@@ -1416,7 +1410,7 @@
     } else if (type === "attachments") {
       fields = '<div class="field-row">' +
         valueField("Pipe size", "pipeId", '<select name="pipe">' + pipeOptions(entry.pipeId) + "</select>") +
-        valueField("Connection", "connection", '<select name="connection">' + connectionOptions(entry.connection) + "</select>") + "</div>" +
+        valueField("Connection", "connection", '<select name="connection">' + options(Object.entries(M.CONNECTIONS), entry.connection) + "</select>") + "</div>" +
         valueField("Shape", "shape", '<select name="shape">' + options(Object.entries(M.ATTACHMENT_SHAPES), entry.shape) + "</select>");
     } else {
       const expanded = new Set(openPorts || []);
