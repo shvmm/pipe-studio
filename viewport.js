@@ -46,13 +46,25 @@
     return { right, up: cross(view, right), view };
   }
 
-  function projection(azimuth, elevation, center, scale, x, y) {
+  function projection(azimuth, elevation, center, scale, x, y, distance) {
     const orientation = axes(azimuth, elevation);
+    const { right, up, view } = orientation;
+    const eye = distance ? add(center, mul(view, distance)) : null;
+    const near = distance * 0.05;
+    const far = distance * 8;
+    const depth = world => dot(sub(world, center), view);
+    const scaleAt = z => distance ? scale * distance / Math.max(near, distance - z) : scale;
+    const screenOffset = (px, py) => add(mul(right, (px - x) / scale), mul(up, (y - py) / scale));
     return {
-      ...orientation,
+      ...orientation, eye, distance, near, far, depth, scaleAt,
       point(world) {
         const local = sub(world, center);
-        return [x + scale * dot(local, orientation.right), y - scale * dot(local, orientation.up), dot(local, orientation.view)];
+        const z = dot(local, view);
+        const magnification = scaleAt(z);
+        return [x + magnification * dot(local, right), y - magnification * dot(local, up), z];
+      },
+      atDistance(px, py, fromEye) {
+        return add(add(center, mul(view, distance - fromEye)), mul(screenOffset(px, py), distance ? fromEye / distance : 1));
       },
     };
   }
@@ -63,9 +75,44 @@
   }
 
   function pointOnPlane(camera, x, y, reference, axis) {
-    const [originX, originY] = camera.point(reference);
-    const movement = add(mul(camera.right, (x - originX) / camera.scale), mul(camera.up, (originY - y) / camera.scale));
-    return add(reference, sub(movement, mul(camera.view, movement[axis] / camera.view[axis])));
+    const start = camera.eye || camera.atDistance(x, y, 0);
+    const direction = camera.eye ? sub(camera.atDistance(x, y, camera.distance), start) : camera.view;
+    if (Math.abs(direction[axis]) < 1e-9) return null;
+    const t = (reference[axis] - start[axis]) / direction[axis];
+    if (camera.eye && t * camera.distance < camera.near) return null;
+    return add(start, mul(direction, t));
+  }
+
+  function gridCoverage(camera, width, height, reference, axis) {
+    const corners = [[0, 0], [width, 0], [width, height], [0, height]];
+    if (!camera.eye) return corners.map(([x, y]) => pointOnPlane(camera, x, y, reference, axis));
+
+    // Intersect the grid plane with the viewing frustum, including where it crosses the horizon.
+    const near = corners.map(([x, y]) => camera.atDistance(x, y, camera.near));
+    const far = corners.map(([x, y]) => camera.atDistance(x, y, camera.far));
+    const points = [];
+    const intersect = (a, b) => {
+      const da = a[axis] - reference[axis], db = b[axis] - reference[axis];
+      if (da === 0) points.push(a);
+      if ((da < 0 && db > 0) || (da > 0 && db < 0)) points.push(lerp(a, b, da / (da - db)));
+    };
+    for (let i = 0; i < corners.length; i++) {
+      const j = (i + 1) % corners.length;
+      intersect(near[i], near[j]);
+      intersect(far[i], far[j]);
+      intersect(near[i], far[i]);
+    }
+    return points;
+  }
+
+  function clipGridLine(camera, start, end) {
+    if (!camera.eye) return [start, end];
+    const first = camera.distance - camera.depth(start);
+    const last = camera.distance - camera.depth(end);
+    if (Math.min(first, last) > camera.far || Math.max(first, last) < camera.near) return null;
+    const clamp = value => Math.max(camera.near, Math.min(camera.far, value));
+    return first === last ? [start, end] :
+      [lerp(start, end, (clamp(first) - first) / (last - first)), lerp(start, end, (clamp(last) - first) / (last - first))];
   }
 
   function splineSamples(tube) {
@@ -81,10 +128,11 @@
   }
 
   function tubeFaces(tube, camera, output, variant) {
-    const sides = tube.radius * camera.scale > 2 ? 12 : 8;
+    const start = tube.points?.[0] || tube.point;
+    const sides = tube.radius * camera.scaleAt(camera.depth(start)) > 2 ? 12 : 8;
     if (!tube.points) {
       const center = camera.point(tube.point);
-      output.push({ depth: center[2] - tube.radius * 0.3, center, radius: tube.radius * camera.scale, style: tube.style, variant });
+      output.push({ depth: center[2] - tube.radius * 0.3, center, radius: tube.radius * camera.scaleAt(center[2]), style: tube.style, variant });
       return;
     }
     const samples = splineSamples(tube);
@@ -112,8 +160,8 @@
       }
       rings.push({ points, normals });
     }
-    const face = (points, normal, style = tube.style, inner = null) => {
-      if (dot(normal, camera.view) < -0.015) return;
+    const face = (points, normal, towardEye, style = tube.style, inner = null) => {
+      if (dot(normal, towardEye) < -0.015) return;
       output.push({
         points, inner, variant, style,
         depth: points.reduce((sum, point) => sum + point[2], 0) / points.length,
@@ -123,22 +171,24 @@
     for (let i = 1; i < rings.length; i++) {
       const previous = rings[i - 1];
       const current = rings[i];
+      const towardEye = camera.eye ? unit(sub(camera.eye, lerp(samples[i - 1], samples[i], 0.5))) : camera.view;
       for (let j = 0; j < sides; j++) {
         const next = (j + 1) % sides;
         const normal = mul(add(add(previous.normals[j], previous.normals[next]), add(current.normals[j], current.normals[next])), 0.25);
-        face([previous.points[j], previous.points[next], current.points[next], current.points[j]], normal);
+        face([previous.points[j], previous.points[next], current.points[next], current.points[j]], normal, towardEye);
       }
     }
     const cap = (index, normal) => {
       const rim = rings[index].points;
+      const towardEye = camera.eye ? unit(sub(camera.eye, samples[index])) : camera.view;
       if (!tube.hollow) {
-        face(rim, normal);
+        face(rim, normal, towardEye);
         return;
       }
       const center = camera.point(samples[index]);
       const interior = rim.map(point => lerp(center, point, 0.70));
-      face(interior, normal, "interior");
-      face(rim, normal, tube.style, interior);
+      face(interior, normal, towardEye, "interior");
+      face(rim, normal, towardEye, tube.style, interior);
     };
     cap(0, mul(startTangent, -1));
     cap(rings.length - 1, endTangent);
@@ -182,12 +232,13 @@
     return Math.max(1, 10 ** Math.ceil(Math.log10(MIN_GRID_PIXELS / scale)));
   }
 
-  function screenDistance(x, y, a, b) {
+  function screenDistance(x, y, a, b, distance) {
     const dx = b[0] - a[0];
     const dy = b[1] - a[1];
     const denominator = dx * dx + dy * dy;
     const t = denominator ? Math.min(1, Math.max(0, ((x - a[0]) * dx + (y - a[1]) * dy) / denominator)) : 0;
-    return { distance: Math.hypot(x - a[0] - t * dx, y - a[1] - t * dy), depth: a[2] + t * (b[2] - a[2]) };
+    const depth = distance ? distance - 1 / ((1 - t) / (distance - a[2]) + t / (distance - b[2])) : a[2] + t * (b[2] - a[2]);
+    return { distance: Math.hypot(x - a[0] - t * dx, y - a[1] - t * dy), depth };
   }
 
   class Viewport {
@@ -207,6 +258,7 @@
       this.markers = true;
       this.mode = "select";
       this.view = "iso";
+      this.perspective = false;
       [this.azimuth, this.elevation] = VIEWS.iso;
       this.pointers = new Map();
       this.needsFit = true;
@@ -273,7 +325,7 @@
         }
       }
       this.center = lerp(minimum, maximum, 0.5);
-      const camera = projection(this.azimuth, this.elevation, this.center, 1, 0, 0);
+      const camera = this.camera(1, 0, 0);
       const minimumXY = [Infinity, Infinity], maximumXY = [-Infinity, -Infinity];
       const tubes = [...(this.preview?.repositioned || this.paths), ...this.attachments].flatMap(entry => entry.paths);
       if (this.preview) tubes.push(...this.preview.paths);
@@ -282,7 +334,7 @@
       for (const tube of reference) {
         for (const world of tube.points || [tube.point]) {
           const point = camera.point(world);
-          const radius = Math.max(tube.radius, tube.endRadius || 0);
+          const radius = Math.max(tube.radius, tube.endRadius || 0) * camera.scaleAt(point[2]);
           for (let i = 0; i < 2; i++) {
             minimumXY[i] = Math.min(minimumXY[i], point[i] - radius);
             maximumXY[i] = Math.max(maximumXY[i], point[i] + radius);
@@ -296,17 +348,25 @@
       this.queue();
     }
 
-    camera() {
-      return {
-        ...projection(this.azimuth, this.elevation, this.center, this.scale,
-          this.width / 2 + this.shift[0], this.height * 0.48 + this.shift[1]),
-        scale: this.scale,
-      };
+    camera(scale = this.scale, x = this.width / 2 + this.shift[0], y = this.height * 0.48 + this.shift[1]) {
+      let distance = 0;
+      if (this.perspective) {
+        const { minimum, maximum } = this.preview?.bounds || this.modelBounds;
+        const middle = lerp(minimum, maximum, 0.5);
+        let reach = length(sub(maximum, middle)) + length(sub(middle, this.center));
+        if (this.anchorPreview) {
+          for (const point of [this.anchorPreview.point, ...this.anchorPreview.ports.map(port => port.point)]) {
+            reach = Math.max(reach, length(sub(point, this.center)));
+          }
+        }
+        distance = Math.max(600, reach * 1.85);
+      }
+      return projection(this.azimuth, this.elevation, this.center, scale, x, y, distance);
     }
 
     pointOnWorkPlane(x, y, reference) {
       const camera = this.camera();
-      return pointOnPlane(camera, x, y, reference, workPlaneAxis(camera.view)).map(M.roundMm);
+      return pointOnPlane(camera, x, y, reference, workPlaneAxis(camera.view))?.map(M.roundMm);
     }
 
     anchors() {
@@ -342,7 +402,11 @@
       for (const entry of [...model, ...this.attachments]) {
         const selected = entry.id && entry.id === this.selected;
         for (const tube of entry.paths) {
-          if (selected && tube.points) stroke(ctx, tube.points.map(camera.point), this.theme.accentHalo, 2 * tube.radius * this.scale + 6);
+          if (selected && tube.points) {
+            const points = tube.points.map(camera.point);
+            const scale = camera.scaleAt((points[0][2] + points.at(-1)[2]) / 2);
+            stroke(ctx, points, this.theme.accentHalo, 2 * tube.radius * scale + 6);
+          }
           const specialized = entry.item?.entity.category === "specialized" && tube.style !== "thread";
           const variant = selected ? "selection" : specialized ? "specialized" : "";
           tubeFaces(tube, camera, faces, variant);
@@ -403,17 +467,19 @@
     drawGrid(ctx, camera) {
       const { width, height, scale } = this;
       const theme = this.theme;
-      const step = gridSpacing(scale);
       const planeAxis = workPlaneAxis(camera.view);
       const reference = M.ORIGIN.point;
       const axes = [0, 1, 2].filter(axis => axis !== planeAxis);
-      // Project the full viewport onto the grid plane so panning cannot leave the grid's coverage.
-      const corners = [[0, 0], [width, 0], [0, height], [width, height]]
-        .map(([x, y]) => pointOnPlane(camera, x, y, reference, planeAxis));
-      const ranges = axes.map(axis => {
-        const coordinates = corners.map(point => point[axis] / step);
-        return [Math.floor(Math.min(...coordinates)), Math.ceil(Math.max(...coordinates))];
+      const points = gridCoverage(camera, width, height, reference, planeAxis);
+      if (!points.length) return gridSpacing(scale);
+      const extents = axes.map(axis => {
+        const coordinates = points.map(point => point[axis]);
+        return [Math.min(...coordinates), Math.max(...coordinates)];
       });
+      // A view along the grid can cover thousands of intervals near the horizon.
+      const span = Math.max(...extents.map(([min, max]) => max - min));
+      const step = gridSpacing(camera.eye ? Math.min(scale, 8000 / Math.max(1, span)) : scale);
+      const ranges = extents.map(([min, max]) => [Math.floor(min / step), Math.ceil(max / step)]);
       const minor = new Path2D();
       const major = new Path2D();
       for (const [index, axis] of axes.entries()) {
@@ -426,8 +492,9 @@
         for (let offset = 0; offset <= last - first; offset++) {
           const i = first + offset;
           start[axis] = end[axis] = i * step;
-          const [x1, y1] = camera.point(start);
-          const [x2, y2] = camera.point(end);
+          const segment = clipGridLine(camera, start, end);
+          if (!segment) continue;
+          const [[x1, y1], [x2, y2]] = segment.map(camera.point);
           const path = i % GRID_MAJOR_INTERVAL === 0 ? major : minor;
           path.moveTo(x1, y1);
           path.lineTo(x2, y2);
@@ -451,9 +518,13 @@
     }
 
     drawOrigin(ctx, camera, axisLength) {
+      if (camera.eye && camera.distance - camera.depth(M.ORIGIN.point) < camera.near) return;
       const origin = camera.point(M.ORIGIN.point);
       const endpoints = [[axisLength, 0, 0], [0, axisLength, 0], [0, 0, axisLength]];
-      endpoints.forEach((endpoint, axis) => stroke(ctx, [origin, camera.point(endpoint)], this.theme.axis[axis], 1.6));
+      endpoints.forEach((endpoint, axis) => {
+        const segment = clipGridLine(camera, M.ORIGIN.point, endpoint);
+        if (segment) stroke(ctx, segment.map(camera.point), this.theme.axis[axis], 1.6);
+      });
       ctx.font = '11px "Cascadia Mono", monospace';
       ctx.fillStyle = this.theme.neutral;
       ctx.fillText("0, 0, 0", origin[0] + 5, origin[1] + 25);
@@ -465,7 +536,8 @@
       for (const port of targets) {
         const active = this.target === port.key;
         if (!this.markers && !this.placing && !active) continue;
-        const [x, y] = camera.point(port.point);
+        const [x, y, z] = camera.point(port.point);
+        if (camera.eye && camera.distance - z < camera.near) continue;
         if (x < -10 || x > this.width + 10 || y < -10 || y > this.height + 10) continue;
         circle(ctx, x, y, active ? 13 : 10, theme.accentHalo);
         circle(ctx, x, y, active ? 6 : 4.5, theme.markerFill, active ? theme.highlight : theme.marker, active ? 1.8 : 1.3);
@@ -576,6 +648,7 @@
       if (this.markers || this.placing) {
         for (const port of portTargets) {
           const center = camera.point(port.point);
+          if (camera.eye && camera.distance - center[2] < camera.near) continue;
           const distance = Math.hypot(x - center[0], y - center[1]);
           if (distance > 12 || (closest && closest.distance < distance)) continue;
           closest = { kind: "port", key: port.key, distance };
@@ -592,9 +665,9 @@
       for (const { id, paths } of this.paths) {
         for (const tube of paths) {
           const points = (tube.points || [tube.point, tube.point]).map(camera.point);
-          const radius = Math.max(5, tube.radius * this.scale + 4);
           for (let i = 1; i < points.length; i++) {
-            const test = screenDistance(x, y, points[i - 1], points[i]);
+            const test = screenDistance(x, y, points[i - 1], points[i], camera.distance);
+            const radius = Math.max(5, Math.max(tube.radius, tube.endRadius || 0) * camera.scaleAt(test.depth) + 4);
             if (test.distance > radius || (component && component.depth > test.depth)) continue;
             component = { kind: "part", id, depth: test.depth };
           }

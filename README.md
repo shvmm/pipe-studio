@@ -21,6 +21,7 @@ Open `index.html` from this folder in a browser, or run `node preview.cjs` and o
 
 Drag to orbit, right-drag or Shift-drag to pan, and scroll or pinch to zoom.
 Use the camera presets for isometric, top, front, and side views.
+Use **Ortho / Persp** beside **Iso** to switch the projection at the current angle.
 When the grid is enabled, its minor spacing changes by powers of ten as you
 zoom, starting at 1 mm. Major lines appear every ten minor intervals. The
 status bar shows the current minor spacing. Every grid plane passes through

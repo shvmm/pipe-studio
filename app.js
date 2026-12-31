@@ -374,7 +374,8 @@
   function setAnchorPosition(hit, screen) {
     const source = hit?.key === M.ORIGIN.key ? M.ORIGIN : hit?.kind === "anchor" ? scene.anchors.get(hit.id) : scene.ports.get(hit?.key);
     const reference = anchorDraft.position.map(coordinate => Number.isFinite(coordinate) ? coordinate : 0);
-    setFreePlacementPosition(anchorDraft, source ? source.point.map(M.roundMm) : viewport.pointOnWorkPlane(screen.x, screen.y, reference));
+    const position = source ? source.point.map(M.roundMm) : viewport.pointOnWorkPlane(screen.x, screen.y, reference);
+    if (position) setFreePlacementPosition(anchorDraft, position);
   }
 
   function setFreePlacementPosition(placement, position) {
@@ -1656,6 +1657,12 @@
         render();
         break;
       case "view": viewport.setView(data.view); break;
+      case "projection":
+        viewport.perspective = !viewport.perspective;
+        button.setAttribute("aria-pressed", String(viewport.perspective));
+        button.textContent = viewport.perspective ? "Persp" : "Ortho";
+        viewport.queue();
+        break;
       case "fit": viewport.fit(); break;
       case "pan":
         viewport.setMode(viewport.mode === "pan" ? "select" : "pan");
