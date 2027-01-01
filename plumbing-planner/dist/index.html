@@ -13,6 +13,7 @@
   <script defer src="./viewport.js"></script>
   <script defer src="./pdf.js"></script>
   <script defer src="./shortcuts.js"></script>
+  <script defer src="./project-files.js"></script>
   <script defer src="./app.js"></script>
 </head>
 <body>
@@ -33,6 +34,9 @@
         <button data-action="rename-project"><span data-icon="edit"></span>Rename layout</button>
         <button data-action="open-example"><span data-icon="cube"></span>Open example</button>
         <hr>
+        <button data-action="open-project-file"><span data-icon="file"></span>Open project file</button>
+        <button data-action="save-project-file"><span data-icon="check"></span>Save project file</button>
+        <button data-action="save-project-as" hidden><span data-icon="download"></span>Save project as</button>
         <button data-action="import-project"><span data-icon="upload"></span>Import project</button>
         <button data-action="export-project"><span data-icon="download"></span>Export project</button>
         <button data-action="export-pdf"><span data-icon="download"></span>Export layered PDF</button>
@@ -113,7 +117,7 @@
     </aside>
   </main>
   <footer class="statusbar">
-    <span class="save-indicator" id="save-status"><span></span><span>Saved locally</span></span>
+    <span class="save-indicator" id="save-status" role="status"><span></span><span>Saved in browser</span></span>
     <span class="status-divider"></span>
     <span id="scene-count"></span>
     <span id="port-count"></span>
@@ -187,6 +191,22 @@
     </footer>
   </dialog>
 
+  <dialog id="project-file-dialog" class="dialog small-dialog" aria-labelledby="project-file-title">
+    <header class="dialog-head"><h2 id="project-file-title">Project file on your PC</h2></header>
+    <div class="small-content">
+      <p id="project-file-prompt">Open a .projects file to save edits directly to it, or save your current layout as a project file.</p>
+      <div class="project-file-actions">
+        <button class="button small" data-action="reopen-project-file" hidden>Reopen last project file</button>
+        <button class="button small" data-action="recover-project-file" hidden>Recover browser copy</button>
+      </div>
+      <p class="field-error" id="project-file-error" role="alert" hidden></p>
+    </div>
+    <footer class="dialog-foot">
+      <button class="button small" data-action="continue-browser">Continue in browser</button>
+      <button class="button small" data-action="save-project-as">Save current as</button>
+      <button class="button small primary" data-action="open-project-file" autofocus>Open project file</button>
+    </footer>
+  </dialog>
   <dialog id="small-dialog" class="dialog small-dialog" aria-labelledby="small-title"></dialog>
   <input type="file" id="project-file" accept=".projects,.json,application/json" hidden>
   <input type="file" id="schema-file" accept=".schema,.json,application/json" hidden>

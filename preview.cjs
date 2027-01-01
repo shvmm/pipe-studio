@@ -7,7 +7,7 @@ const { extname, resolve, sep } = require("node:path");
 const root = resolve(__dirname);
 const port = Number(process.argv[2] || 4173);
 const types = { ".html": "text/html", ".css": "text/css", ".js": "application/javascript" };
-const pages = new Set(["/index.html", "/styles.css", "/model.js", "/viewport.js", "/pdf.js", "/shortcuts.js", "/app.js"]);
+const pages = new Set(["/index.html", "/styles.css", "/model.js", "/viewport.js", "/pdf.js", "/shortcuts.js", "/project-files.js", "/app.js"]);
 const server = createServer(async (request, response) => {
   try {
     const requested = decodeURIComponent(new URL(request.url, "http://127.0.0.1").pathname);

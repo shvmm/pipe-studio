@@ -3,10 +3,13 @@
 
   const M = Pipework;
   const Keys = M.shortcuts;
+  const Files = M.projectFiles;
   const $ = selector => document.querySelector(selector);
   const STORAGE = "pipework-studio-project-v1";
   const THEME_STORAGE = "pipework-studio-theme";
   const KEY_STORAGE = "pipework-studio-shortcuts-v1";
+  const FILE_MODE_STORAGE = "pipework-studio-project-file-mode";
+  const FILE_RECOVERY_STORAGE = "pipework-studio-project-file-recovery-v1";
   const FINE_STEP_MM = 1;
   const COARSE_STEP_MM = 10;
   const SOURCE_HOLD_MS = 400;
@@ -123,6 +126,10 @@
   try { savedKeys = JSON.parse(localStorage.getItem(KEY_STORAGE)); }
   catch { /* Use defaults when saved shortcuts are unavailable. */ }
   let bindings = Keys.settings(savedKeys);
+  let linkedFile = null;
+  let recentFile = null;
+  let fileActionPending = false;
+  let layoutSession = 0;
   const undoHistory = [];
   const redoHistory = [];
   const catalog = { tab: "pipes", type: "pipes", id: null, fresh: null, edited: null, separateSizes: false, portGroups: null, error: "" };
@@ -132,6 +139,7 @@
   const layersDialog = $("#layers-dialog");
   const shortcutsDialog = $("#shortcuts-dialog");
   const smallDialog = $("#small-dialog");
+  const projectFileDialog = $("#project-file-dialog");
 
   const viewport = new M.Viewport($("#scene"), {
     pick(hit, point, extend) {
@@ -199,12 +207,77 @@
   }
 
   function persist() {
+    if (linkedFile) {
+      queueProjectFileSave();
+      return;
+    }
     try {
       localStorage.setItem(STORAGE, JSON.stringify(project));
       storageWorks = true;
     } catch {
       storageWorks = false;
     }
+  }
+
+  function projectFileContents() {
+    return JSON.stringify({ ...project, shortcuts: bindings }, null, 2) + "\n";
+  }
+
+  function fileRecovery(reference) {
+    if (!reference) return null;
+    try {
+      const recovery = JSON.parse(localStorage.getItem(FILE_RECOVERY_STORAGE));
+      return recovery?.token === reference.token && typeof recovery.contents === "string" ? recovery.contents : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function clearFileRecovery(reference, contents = fileRecovery(reference)) {
+    if (contents === null || fileRecovery(reference) !== contents) return;
+    try { localStorage.removeItem(FILE_RECOVERY_STORAGE); } catch { /* The project file still contains the saved layout. */ }
+  }
+
+  function queueProjectFileSave() {
+    const file = linkedFile;
+    file.pending = projectFileContents();
+    try { localStorage.setItem(FILE_RECOVERY_STORAGE, JSON.stringify({ token: file.token, contents: file.pending })); }
+    catch { /* Disk saving is still available. */ }
+    if (!file.error) flushProjectFile(file);
+  }
+
+  function flushProjectFile(file) {
+    if (file.saving) return file.saving;
+    file.saving = (async () => {
+      while (file.pending !== null) {
+        const contents = file.pending;
+        if (contents !== file.contents) await Files.write(file.handle, contents, file.contents);
+        file.contents = contents;
+        if (file.pending === contents) {
+          file.pending = null;
+          clearFileRecovery(file, contents);
+        }
+      }
+    })().catch(error => {
+      file.error = errorText(error);
+      if (linkedFile === file) toast("PC save paused. " + file.error, "error");
+    }).finally(() => {
+      file.saving = null;
+      if (linkedFile === file) renderSaveStatus();
+    });
+    renderSaveStatus();
+    return file.saving;
+  }
+
+  function renderSaveStatus() {
+    const status = $("#save-status");
+    const file = linkedFile;
+    status.classList.toggle("warning", file ? !!file.error : !storageWorks);
+    status.title = file ? file.handle.name + (file.error ? " · " + file.error : "") : "Browser project storage";
+    status.lastElementChild.textContent = file ?
+      (file.error ? "PC save paused" : file.saving ? "Saving to PC" : "Saved to PC") + " · " + file.handle.name :
+      storageWorks ? "Saved in browser" : "Local storage unavailable";
+    $('#project-menu [data-action="save-project-as"]').hidden = !file;
   }
 
   function replace(next, after, nextScene = M.resolve(next), preserveInspector = false) {
@@ -1191,9 +1264,7 @@
     $("#port-coordinate-values").textContent = port?.item ? portCoordinates(port) : "";
     $("#blank-hint").hidden = scene.items.size > 0 || scene.anchors.size > 0 || !!draft || !!anchorDraft;
     $('[data-action="new-anchor"]').setAttribute("aria-pressed", String(positioningAnchor()));
-    const saveStatus = $("#save-status");
-    saveStatus.classList.toggle("warning", !storageWorks);
-    saveStatus.lastElementChild.textContent = storageWorks ? "Saved locally" : "Local storage unavailable";
+    renderSaveStatus();
     renderPalette();
     if (!preserveInspector) renderInspector();
     refreshPreview();
@@ -2050,6 +2121,7 @@
   function saveShortcuts(message) {
     if (persistShortcuts()) shortcutFeedback(message);
     else shortcutFeedback(message + " This change is available for the current tab.", true);
+    if (linkedFile) queueProjectFileSave();
   }
 
   function beginShortcutAssignment(id) {
@@ -2198,8 +2270,9 @@
     summarize();
   }
 
-  function resetLayout(next, nextScene = M.resolve(next)) {
-    replace(next, () => {
+  function resetLayout(next, nextScene = M.resolve(next), file = null) {
+    layoutSession++;
+    const resetSelection = () => {
       selected = next.layout.parts[0]?.id || null;
       selectedParts.clear();
       activeTarget = null;
@@ -2209,7 +2282,24 @@
       placementPipeColour = "";
       inspector = "selection";
       viewport.needsFit = true;
-    }, nextScene);
+    };
+    if (file) {
+      linkedFile = file;
+      rememberProjectFile(file);
+      undoHistory.length = 0;
+      redoHistory.length = 0;
+      project = next;
+      scene = nextScene;
+      resetSelection();
+      reconcile();
+      render();
+      return;
+    }
+    if (linkedFile) {
+      linkedFile = null;
+      rememberProjectFile(null);
+    }
+    replace(next, resetSelection, nextScene);
   }
 
   function newProject() {
@@ -2233,22 +2323,174 @@
     else replaceWithExample();
   }
 
+  function parseProjectFile(contents) {
+    const value = M.readProject(JSON.parse(contents));
+    const { shortcuts, ...layoutProject } = value;
+    let restoredShortcuts = null;
+    if (Object.hasOwn(value, "shortcuts")) {
+      if (!shortcuts || typeof shortcuts !== "object" || Array.isArray(shortcuts)) throw new Error("Project shortcuts must be an object.");
+      restoredShortcuts = Keys.settings(shortcuts);
+    }
+    return { layoutProject, restoredShortcuts, checked: M.resolve(layoutProject) };
+  }
+
+  function rememberProjectFile(file) {
+    recentFile = file ? { handle: file.handle, token: file.token } : null;
+    Files.reference(recentFile).catch(() => {});
+    try {
+      if (file) localStorage.removeItem(FILE_MODE_STORAGE);
+    } catch { /* The selected file remains linked in this tab. */ }
+  }
+
+  async function readLinkedProject(reference, requestAccess = true, startupProject = null) {
+    if (requestAccess && await reference.handle.requestPermission(Files.permission) !== "granted") {
+      throw new Error("Allow read and write access to link this project file.");
+    }
+    await linkedFile?.saving;
+    const contents = await Files.readText(await reference.handle.getFile());
+    const { layoutProject, checked, restoredShortcuts } = parseProjectFile(contents);
+    if (startupProject && (project !== startupProject || fileActionPending || document.querySelector("dialog[open]"))) return false;
+    if (restoredShortcuts) {
+      bindings = restoredShortcuts;
+      persistShortcuts();
+    }
+    if (requestAccess) clearFileRecovery(reference);
+    resetLayout(layoutProject, checked, { ...reference, contents, pending: null, saving: null, error: "" });
+    projectFileDialog.close();
+    return true;
+  }
+
+  async function useProjectFile(operation) {
+    if (fileActionPending) return;
+    fileActionPending = true;
+    const warning = $("#project-file-error");
+    warning.hidden = true;
+    try {
+      await operation();
+    } catch (error) {
+      if (error.name !== "AbortError") {
+        if (projectFileDialog.open) {
+          warning.textContent = errorText(error);
+          warning.hidden = false;
+        } else toast("Project file: " + errorText(error), "error");
+      }
+    } finally {
+      fileActionPending = false;
+    }
+  }
+
+  function openProjectFile() {
+    if (!Files.supported) { $("#project-file").click(); return; }
+    useProjectFile(async () => {
+      const handle = await Files.open();
+      await readLinkedProject({ handle, token: M.id() });
+    });
+  }
+
+  function exportProject() {
+    saveFile({ ...project, shortcuts: bindings }, basename(project.name) + ".projects");
+  }
+
+  function saveProjectAs() {
+    if (!Files.supported) { exportProject(); return; }
+    useProjectFile(async () => {
+      const session = layoutSession;
+      const previousFile = linkedFile;
+      const previousReference = previousFile || recentFile;
+      const handle = await Files.saveAs(basename(project.name) + ".projects");
+      await previousFile?.saving;
+      if (session !== layoutSession) return;
+      const contents = projectFileContents();
+      await Files.write(handle, contents, null);
+      if (session === layoutSession) {
+        clearFileRecovery(previousReference, contents);
+        linkedFile = { handle, token: M.id(), contents, pending: null, saving: null, error: "" };
+        rememberProjectFile(linkedFile);
+        if (projectFileContents() !== contents) queueProjectFileSave();
+        renderSaveStatus();
+        projectFileDialog.close();
+      }
+      toast("Saved " + handle.name + " to your PC.");
+    });
+  }
+
+  function saveProjectFile() {
+    const file = linkedFile;
+    if (!file) { saveProjectAs(); return; }
+    useProjectFile(async () => {
+      if (await file.handle.requestPermission(Files.permission) !== "granted") {
+        throw new Error("Allow write access to save to this project file.");
+      }
+      await file.saving;
+      if (linkedFile !== file) return;
+      file.error = "";
+      queueProjectFileSave();
+      await file.saving;
+    });
+  }
+
+  function continueInBrowser() {
+    try { localStorage.setItem(FILE_MODE_STORAGE, "browser"); } catch { /* The editor can still run without browser storage. */ }
+    projectFileDialog.close();
+  }
+
+  function recoverProjectFile() {
+    useProjectFile(async () => {
+      const contents = fileRecovery(recentFile);
+      if (!contents) return;
+      const { layoutProject, checked, restoredShortcuts } = parseProjectFile(contents);
+      if (restoredShortcuts) {
+        bindings = restoredShortcuts;
+        persistShortcuts();
+      }
+      resetLayout(layoutProject, checked);
+      continueInBrowser();
+      toast("Recovered the browser copy. Use Save project file to save it to your PC.");
+    });
+  }
+
+  async function restoreProjectFile() {
+    if (!Files.supported) {
+      for (const action of ["open-project-file", "save-project-file"]) {
+        $('#project-menu [data-action="' + action + '"]').hidden = true;
+      }
+      return;
+    }
+    const initialProject = project;
+    try {
+      if (localStorage.getItem(FILE_MODE_STORAGE) === "browser") return;
+    } catch { /* File access can still work without browser storage. */ }
+    try { recentFile = await Files.reference(); } catch { /* The file picker can still link a project for this tab. */ }
+    if (fileActionPending || project !== initialProject || document.querySelector("dialog[open]")) return;
+    const recovery = fileRecovery(recentFile);
+    if (recentFile && !recovery) {
+      try {
+        if (await recentFile.handle.queryPermission(Files.permission) === "granted" && project === initialProject && !fileActionPending) {
+          if (await readLinkedProject(recentFile, false, initialProject)) return;
+        }
+      } catch { /* Offer to reopen the file or choose another one. */ }
+    }
+    if (fileActionPending || project !== initialProject || document.querySelector("dialog[open]")) return;
+    const reopen = projectFileDialog.querySelector('[data-action="reopen-project-file"]');
+    if (recentFile) {
+      reopen.textContent = "Open " + recentFile.handle.name + " from disk";
+      reopen.hidden = false;
+    }
+    if (recovery) {
+      $("#project-file-prompt").textContent = "The browser has a recovery copy with edits that may be newer than the file on your PC.";
+      projectFileDialog.querySelector('[data-action="recover-project-file"]').hidden = false;
+    }
+    projectFileDialog.showModal();
+  }
+
   async function importFile(event, type) {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
     try {
-      if (file.size > 20 * 1024 * 1024) throw new Error("Choose a file under 20 MB.");
-      const contents = JSON.parse(await file.text());
+      const contents = await Files.readText(file);
       if (type === "project") {
-        const value = M.readProject(contents);
-        const { shortcuts, ...layoutProject } = value;
-        let restoredShortcuts = null;
-        if (Object.hasOwn(value, "shortcuts")) {
-          if (!shortcuts || typeof shortcuts !== "object" || Array.isArray(shortcuts)) throw new Error("Project shortcuts must be an object.");
-          restoredShortcuts = Keys.settings(shortcuts);
-        }
-        const checked = M.resolve(layoutProject);
+        const { layoutProject, checked, restoredShortcuts } = parseProjectFile(contents);
         const apply = () => {
           resetLayout(layoutProject, checked);
           let message = "Opened " + layoutProject.name + ".";
@@ -2263,7 +2505,7 @@
           '? Export the current project to retain a separate copy, or use Undo to return to its layout.</p>' + shortcutNotice, "Open project", apply);
         else apply();
       } else {
-        const value = M.readSchema(contents);
+        const value = M.readSchema(JSON.parse(contents));
         const apply = () => {
           mutate(next => { next.schema = value; });
           clearCatalogDraft(catalog.id);
@@ -2433,7 +2675,13 @@
         bindings = Keys.settings();
         saveShortcuts("Default shortcuts restored.");
         break;
-      case "export-project": saveFile({ ...project, shortcuts: bindings }, basename(project.name) + ".projects"); break;
+      case "open-project-file": openProjectFile(); break;
+      case "reopen-project-file": useProjectFile(() => readLinkedProject(recentFile)); break;
+      case "recover-project-file": recoverProjectFile(); break;
+      case "continue-browser": continueInBrowser(); break;
+      case "save-project-file": saveProjectFile(); break;
+      case "save-project-as": saveProjectAs(); break;
+      case "export-project": exportProject(); break;
       case "export-schema": saveFile(project.schema, basename(project.name) + ".schema"); break;
       case "import-project": $("#project-file").click(); break;
       case "import-schema": $("#schema-file").click(); break;
@@ -2636,9 +2884,14 @@
   catalogDialog.addEventListener("close", cancelCatalogSourceHold);
   smallDialog.addEventListener("close", () => { smallSubmit = null; });
   shortcutsDialog.addEventListener("close", () => { assigningKey = null; });
+  projectFileDialog.addEventListener("cancel", event => {
+    event.preventDefault();
+    continueInBrowser();
+  });
   updateShortcutHints();
   if (!loadFailed) persist();
   else storageWorks = false;
   render();
+  restoreProjectFile();
   if (loadFailed) toast("The saved project could not be loaded. Open a project file or start a new layout.", "error");
 })();

@@ -154,9 +154,21 @@ to cycle to the next distinct roll or **Shift+R** to cycle back. **Q** and
   shortcuts saved in that file. Backups made before shortcut export keep
   your current assignments.
   Version 1 backups are rounded to whole millimeters on import.
-- The browser autosaves the open project. Use **Export project** to keep a
-  separate copy. The editor validates imports and catalog edits against live
-  connections, stock limits, and referenced definitions.
+- The editor validates imports and catalog edits against live connections,
+  stock limits, and referenced definitions.
+
+## Work from a project file on your PC
+
+In desktop Chrome or Edge, choose **Open project file** when prompted and
+allow read and write access. Choose **Save current as** to create a project
+file from the current layout. Edits and shortcut changes then save back to
+the linked file, and the status bar shows its name and save status. The
+browser may ask for permission again when reopening the file.
+
+Use **Save project as** to switch to a new file, or **Export project** to
+download a separate copy. Choose **Continue in browser** to use the browser
+draft. **Import project** and **Export project** also work in browsers
+without direct file access.
 
 ## Place an attachment
 
