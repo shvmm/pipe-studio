@@ -44,8 +44,10 @@ orientation.
 
 ## Layers and pipe colours
 
-Open **Layers** beside the inspector's layout list to add, rename, show, hide,
-or delete layers. Pick a placement layer or assign one directly in a part's
+Click empty space in the viewport to show layers and placed components in
+the inspector. Use the inline layer controls to add, rename, show, hide, or
+delete layers. The **Layers** button opens the same controls while editing
+a part. Pick a placement layer or assign one directly in a part's
 inspector. Attachments can use their own layer or follow their host part.
 Deleting a layer moves its contents to the default layer. Visibility
 controls the 3D editor, and the cut list counts the whole layout.

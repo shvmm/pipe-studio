@@ -437,6 +437,9 @@ svg { display: block; width: 100%; height: 100%; }
 .layer-visibility small { display: block; color: var(--muted); }
 .layer-actions { display: flex; gap: 5px; }
 .layer-add-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
+.inspector-layers .layer-list { max-height: 13rem; overflow: auto; margin-block: 8px; padding: 2px; }
+.inspector-layers .layer-row { padding-inline: 6px; }
+.inspector-layers .layer-actions .button { padding-inline: 6px; }
 .dialog-foot { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; padding: 12px 19px; border-top: 1px solid var(--border); background: var(--panel-deep); }
 .catalog-dialog { height: min(44rem, calc(100dvh - 28px)); max-height: calc(100dvh - 28px); }
 .catalog-dialog > .dialog-head, .catalog-toolbar { flex: none; }

@@ -134,14 +134,14 @@
       <h2 id="layers-title">Layers</h2>
       <button class="icon-button" data-action="close-dialog" aria-label="Close layers"><span data-icon="close"></span></button>
     </header>
-    <div class="layer-body">
-      <label class="field"><span>Placement layer</span><select id="placement-layer"></select></label>
+    <div class="layer-body" data-layer-controls>
+      <label class="field"><span>Placement layer</span><select id="placement-layer" data-placement-layer></select></label>
       <div id="layer-list" class="layer-list"></div>
-      <form id="add-layer-form" class="layer-add-form" novalidate>
+      <form id="add-layer-form" class="layer-add-form" data-add-layer novalidate>
         <label class="field"><span>New layer name</span><input name="layer-name" maxlength="60" required></label>
         <button class="button primary small" type="submit"><span data-icon="plus"></span>Add layer</button>
       </form>
-      <div id="layers-error" class="field-error" role="alert" hidden></div>
+      <div id="layers-error" class="field-error" data-layers-error role="alert" hidden></div>
     </div>
   </dialog>
 

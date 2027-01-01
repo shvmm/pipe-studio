@@ -1138,15 +1138,28 @@
 
   function renderInspector() {
     const item = scene.items.get(selected);
+    const idle = !item && !draft && !anchorDraft && !transformDraft;
     $("#inspector-subtitle").textContent = draft ? "Preview and place a component" : anchorDraft || transformDraft ? placementStepLabel() :
-      inspector === "layout" ? "Placed components and anchors" : "Dimensions and connections";
-    $('[data-action="toggle-layout"]').setAttribute("aria-pressed", inspector === "layout");
-    const content = inspector === "layout" ? renderOutliner() : draft ? renderDraft() : anchorDraft ? renderAnchorEditor() :
-      transformDraft ? renderTransform(item) : selectedParts.size > 1 ? renderPartBatch() : item ? renderSelected(item) :
-      '<div class="help-box"><strong>' + (scene.items.size || scene.anchors.size ? "Select a component" : "Origin is ready") + '</strong><p class="note">' +
-      (scene.items.size || scene.anchors.size ? "Select a port in the layout to start or continue a run." :
-        "Choose a pipe or fitting to start a layout at X 0, Y 0, Z 0.") + "</p></div>";
+      idle ? "Layers and placed components" : inspector === "layout" ? "Placed components and anchors" : "Dimensions and connections";
+    const layoutButton = $('[data-action="toggle-layout"]');
+    layoutButton.disabled = idle;
+    layoutButton.setAttribute("aria-pressed", !idle && inspector === "layout");
+    const content = idle ? renderLayoutOverview() : inspector === "layout" ? renderOutliner() : draft ? renderDraft() :
+      anchorDraft ? renderAnchorEditor() : transformDraft ? renderTransform(item) : selectedParts.size > 1 ? renderPartBatch() : renderSelected(item);
     $("#inspector-body").innerHTML = renderPlacementPipeColours() + content;
+  }
+
+  function renderLayoutOverview() {
+    return '<section class="inspector-block inspector-layers" aria-labelledby="inspector-layers-title" data-layer-controls>' +
+      '<h3 id="inspector-layers-title">Layers</h3>' +
+      field("Placement layer", '<select data-placement-layer>' + placementLayerOptions() + '</select>') +
+      '<div class="layer-list">' + layerRows() + '</div>' +
+      '<form class="layer-add-form" data-add-layer novalidate>' +
+      field("New layer name", textInput("layer-name", "", 60, "required")) +
+      '<button class="button primary small" type="submit">' + icon("plus") + 'Add layer</button></form>' +
+      '<div class="field-error" data-layers-error role="alert" hidden></div></section>' +
+      '<section class="inspector-block" aria-labelledby="inspector-components-title">' +
+      '<h3 id="inspector-components-title">Components</h3>' + renderOutliner() + "</section>";
   }
 
   function layerLabel(layer) {
@@ -1186,13 +1199,16 @@
     return [...scene.layers.values()].find(layer => layer.visible)?.id || M.DEFAULT_LAYER.id;
   }
 
-  function renderLayers() {
+  function placementLayerOptions() {
+    return layerChoices(placementLayer(), true) || option("", "Show a layer to place parts");
+  }
+
+  function layerRows() {
     const counts = new Map();
     for (const entries of [scene.items, scene.anchors]) {
       for (const entry of entries.values()) counts.set(entry.layerId, 1 + (counts.get(entry.layerId) || 0));
     }
-    $("#placement-layer").innerHTML = layerChoices(placementLayer(), true) || option("", "Show a layer to place parts");
-    $("#layer-list").innerHTML = [...scene.layers.values()].map(layer =>
+    return [...scene.layers.values()].map(layer =>
       '<div class="layer-row"><label class="layer-visibility"><input type="checkbox" data-layer-visible="' + html(layer.id) + '"' +
       (layer.visible ? " checked" : "") + '><span><strong>' + html(layer.name) + "</strong><small>" +
       html(plural(counts.get(layer.id) || 0, "item")) + "</small></span></label>" +
@@ -1201,6 +1217,11 @@
       (layer.id === M.DEFAULT_LAYER.id ? "" : action("delete-layer", "", "trash", "small danger",
         'data-id="' + html(layer.id) + '" aria-label="Delete ' + html(layer.name) + '" title="Move contents to the default layer and delete layer"')) +
       "</div></div>").join("");
+  }
+
+  function renderLayers() {
+    $("#placement-layer").innerHTML = placementLayerOptions();
+    $("#layer-list").innerHTML = layerRows();
     $("#layers-error").hidden = true;
   }
 
@@ -1212,13 +1233,15 @@
   }
 
   function addLayer(form) {
+    const scope = form.closest("dialog") || $("#inspector-body");
     const name = form.elements.namedItem("layer-name").value.trim();
     const layer = { id: M.id(), name, visible: true };
     try {
       editLayers(layers => layers.push(layer), () => { placementLayerId = layer.id; });
       form.reset();
+      scope.querySelector('[data-add-layer] [name="layer-name"]')?.focus({ preventScroll: true });
     } catch (error) {
-      const warning = $("#layers-error");
+      const warning = form.closest("[data-layer-controls]").querySelector("[data-layers-error]");
       warning.hidden = false;
       warning.textContent = errorText(error);
     }
@@ -2689,7 +2712,7 @@
   });
 
   document.addEventListener("submit", event => {
-    if (event.target.id === "add-layer-form") {
+    if (event.target.matches("[data-add-layer]")) {
       event.preventDefault();
       addLayer(event.target);
     } else if (event.target.id === "catalog-form") {
@@ -2712,16 +2735,18 @@
   document.addEventListener("change", event => {
     const control = event.target;
     if (control.id === "draft-target") chooseTarget(control.value);
-    else if (control.id === "placement-layer" && control.value) {
+    else if (control.matches("[data-placement-layer]") && control.value) {
+      const scope = control.closest("dialog") || $("#inspector-body");
       placementLayerId = control.value;
       if (draft) draft.layerId = placementLayerId;
       if (positioningAnchor()) anchorDraft.layerId = placementLayerId;
       render();
-      $("#placement-layer").focus();
+      scope.querySelector("[data-placement-layer]")?.focus({ preventScroll: true });
     } else if (control.matches("[data-layer-visible]")) {
+      const scope = control.closest("dialog") || $("#inspector-body");
       const id = control.dataset.layerVisible;
       editLayers(layers => { layers.find(layer => layer.id === id).visible = control.checked; });
-      $("#layer-list").querySelector('[data-layer-visible="' + id + '"]')?.focus({ preventScroll: true });
+      scope.querySelector('[data-layer-visible="' + id + '"]')?.focus({ preventScroll: true });
     } else if (control.id === "draft-layer" && draft) {
       draft.layerId = control.value;
       refreshPreview();
