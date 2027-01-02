@@ -237,15 +237,13 @@
       }
       if (!annotated) return;
       const labels = [];
-      const parts = [...figures.pipe, ...figures.fitting];
+      const parts = [...figures.fitting];
       // Give labels on initially visible layers priority when views are crowded.
       const visible = item => scene.layers.get(item.layerId).visible;
       parts.sort((a, b) => Number(visible(b.item)) - Number(visible(a.item)));
       for (const { item } of parts) {
-        const pipe = item.part.kind === "pipe";
-        const position = pipe ? lerp(item.ports[0].point, item.ports[1].point, 0.5) : item.center;
-        const [u, v] = camera.point(position);
-        const text = pipe ? item.label + " · " + M.mm(item.span) : item.label;
+        const [u, v] = camera.point(item.center);
+        const text = item.label;
         const w = text.length * 5.0 + 9;
         const left = Math.min(x + width - w - 7, Math.max(x + 7, u - w / 2));
         const preferred = [v - 22, v + 25, v - 41, v + 44];
@@ -263,6 +261,31 @@
     });
   }
 
+  function stockLengthsRequired(pipes) {
+    const cutsByStock = new Map();
+    for (const { entity, cut } of pipes) {
+      if (!cutsByStock.has(entity)) cutsByStock.set(entity, []);
+      cutsByStock.get(entity).push(cut);
+    }
+
+    let count = 0;
+    for (const [entity, cuts] of cutsByStock) {
+      const offcuts = [];
+      // Start with the longest pieces, then reuse the smallest offcut that fits.
+      cuts.sort((a, b) => b - a);
+      for (const cut of cuts) {
+        let bestFit = -1;
+        for (const [index, remaining] of offcuts.entries()) {
+          if (remaining >= cut && (bestFit === -1 || remaining < offcuts[bestFit])) bestFit = index;
+        }
+        if (bestFit === -1) offcuts.push(entity.stock - cut);
+        else offcuts[bestFit] -= cut;
+      }
+      count += offcuts.length;
+    }
+    return count;
+  }
+
   function drawingPage(sheet, project, scene, report, layers) {
     header(sheet, project, "Layout drawing");
     const figures = { pipe: [], fitting: [], attachment: [] };
@@ -277,7 +300,7 @@
       figure(sheet, figures, scene, layers, [543, 84 + index * 123, 259, 121], view, label, false);
     }
     const metrics = [
-      [M.mm(report.cut), "Total pipe cut length"], [M.mm(report.stock), "Total stock length"],
+      [M.mm(report.cut), "Total pipe cut length"], [M.number(stockLengthsRequired(report.pipes)), "Stock lengths required"],
       [report.fittingCount, "Fittings"], [report.attachmentCount, "Attachments"],
     ];
     metrics.forEach(([value, label], i) => {
@@ -292,7 +315,7 @@
       sheet.polyline([[x, 534], [x + 14, 534]], hue, 4);
       sheet.text(x + 21, 537, label, 9, MUTED);
     });
-    sheet.text(513, 537, "Open ports " + scene.open.length + "   ·   Pipe labels show exposed length", 9, MUTED);
+    sheet.text(513, 537, "Open ports " + scene.open.length, 9, MUTED);
   }
 
   function schedulePages(writer, project, scene, report) {
@@ -331,8 +354,6 @@
       }
       y += 10;
     };
-    section("Pipe cut list", ["ID", "Catalog entity", "Exposed", "Cut length", "Stock length"], [48, 105, 485, 601, 717],
-      report.pipes.map(pipe => [pipe.label, short(pipe.entity.name, 63), M.mm(pipe.span), M.mm(pipe.cut), M.mm(pipe.entity.stock)]));
     section("Fittings and attachments", ["Catalog entity", "Type", "Count"], [48, 500, 739],
       [...report.fittings.map(({ entity, count }) => [short(entity.name, 72), "Fitting", count]),
         ...report.attachments.map(({ entity, count }) => [short(entity.name, 72), "Attachment", count])]);
@@ -341,8 +362,6 @@
         " · Ø" + M.mm(port.diameter), 105)]),
       ...M.pipeClearances(scene).map(warning => [warning]),
     ]);
-    if (y + 32 > 550) newSheet();
-    sheet.text(40, y + 13, "Stock total allocates one stock length per placed pipe cut.", 9, MUTED);
     return sheets;
   }
 

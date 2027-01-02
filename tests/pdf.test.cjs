@@ -62,9 +62,9 @@ test("PDF carries named project layers and their visibility alongside independen
   assert.equal(pdf.blocks(cold, "Pipes").filter(block => block.includes("0.2 0.4 0.8 RG")).length, 4);
   assert.equal(pdf.blocks(cold, "Fittings").length, 4);
   assert.equal(pdf.blocks(projectPipes, "Attachments").length, 4);
-  assert.ok(pdf.blocks(hot, "Dimensions and ports").some(block => block.includes("(P01")));
-  assert.ok(pdf.blocks(cold, "Dimensions and ports").some(block => block.includes("(P02")));
-  assert.ok(pdf.pages.slice(1).map(pdf.contents).join("").includes("(P02)"));
+  assert.equal(pdf.blocks(hot, "Dimensions and ports").length, 4);
+  assert.ok(pdf.blocks(cold, "Dimensions and ports").some(block => block.includes("(F06)")));
+  assert.ok(pdf.pages.slice(1).map(pdf.contents).join("").includes("(Tap)"));
   assert.ok(pdf.pages.slice(1).every(page => !pdf.contents(page).includes("BDC")));
 });
 
@@ -78,4 +78,32 @@ test("PDF retains the default layer for older layouts and allows an initially hi
   const hidden = inspect(M.createPdf(project));
   assert.ok(hidden.root.includes("/BaseState /ON /OFF [" + hidden.groups("Default")[0] + "]"));
   assert.equal(hidden.blocks(hidden.groups("Default")[0], "Pipes").length, 24);
+});
+
+test("PDF shows aggregate cut length and packs stock by catalog pipe", () => {
+  const project = M.blankProject("Stock count");
+  project.schema.pipes.push({ id: "short-stock", parentId: "pipe-32", name: "32 mm short stock", stock: 1800 });
+  const cuts = [
+    ["pipe-32", 3000], ["pipe-32", 1900], ["pipe-32", 1900], ["pipe-32", 1900], ["pipe-32", 200],
+    ["pipe-20", 800], ["pipe-20", 800], ["short-stock", 1000],
+  ];
+  project.layout.parts = cuts.map(([entityId, value], index) => ({
+    id: "pipe-" + index, kind: "pipe", entityId, direction: "1,0,0", roll: 0, mount: null,
+    length: { mode: "cut", value },
+    freeStart: { position: [0, index * 150, index * 100], direction: [1, 0, 0], rotation: M.IDENTITY_ROTATION },
+  }));
+
+  const pdf = inspect(M.createPdf(project));
+  const drawing = pdf.contents(pdf.pages[0]);
+  const schedule = pdf.pages.slice(1).map(pdf.contents).join("");
+  assert.match(drawing, /\(11,500 mm\) Tj ET\n[^\n]*\(Total pipe cut length\)/);
+  assert.match(drawing, /\(6\) Tj ET\n[^\n]*\(Stock lengths required\)/);
+  assert.doesNotMatch(drawing, /\(P\d+|\(Total stock length\)|\(Pipe labels show exposed length\)/);
+  assert.doesNotMatch(schedule, /\(Pipe cut list\)|\(Cut length\)|\(Stock length\)|\(32 mm short stock\)/);
+  assert.match(schedule, /\(Fittings and attachments\)/);
+  assert.match(schedule, /\(Open ports and clearance warnings\)/);
+
+  project.layout.parts.length = 0;
+  const empty = inspect(M.createPdf(project));
+  assert.match(empty.contents(empty.pages[0]), /\(0\) Tj ET\n[^\n]*\(Stock lengths required\)/);
 });
