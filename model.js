@@ -789,28 +789,52 @@
     return { start, end, distance };
   }
 
+  function transformRoots(scene, partId, scope) {
+    const selected = scene.items.get(partId);
+    if (scope === "branch") return [selected];
+
+    const roots = new Set();
+    const visited = new Set([selected]);
+    for (const item of visited) {
+      if (item.runRootId) roots.add(scene.items.get(item.runRootId));
+      for (const port of item.ports) {
+        const neighbor = scene.links.get(port.key)?.item;
+        if (neighbor) visited.add(neighbor);
+      }
+    }
+    return [...roots];
+  }
+
   function transformProject(project, scene, partId, { scope, position, rotation }) {
     must(isVector(position, 3) && position.every(positionMm), "Enter translation in whole millimeters.");
     must(isUnitVector(rotation, 4), "Choose a valid rotation.");
     const selected = scene.items.get(partId);
-    must(selected?.runRootId, "Select a pipe or fitting to transform.");
-    const runRoot = scene.items.get(selected.runRootId);
-    const root = scope === "branch" ? selected : runRoot;
+    must(selected?.runRootId || selected?.part.endMount, "Select a pipe or fitting to transform.");
+    const branch = scope === "branch";
+    if (branch) {
+      must(selected.runRootId, "Move the connected run to transform a fitted pipe.");
+      const downstream = new Set([partId]);
+      for (const part of project.layout.parts) {
+        if (!part.endMount && downstream.has(part.mount?.partId)) downstream.add(part.id);
+      }
+      const crossesFittedPipe = project.layout.parts.some(part => part.endMount &&
+        downstream.has(part.mount.partId) !== downstream.has(part.endMount.partId));
+      must(!crossesFittedPipe, "A fitted pipe joins this branch to another part of the run. Move the connected run or remove the fitted pipe first.");
+    }
     const pivot = selected.inlet.point;
-    const upstream = root.part.mount?.partId && scene.ports.get(mountKey(root.part.mount));
-    const prior = runRoot.part.freeStart?.rotation || IDENTITY_ROTATION;
-    const freeStart = {
+    const upstream = branch && selected.part.mount?.partId && scene.ports.get(mountKey(selected.part.mount));
+    const placements = new Map(transformRoots(scene, partId, scope).map(root => [root.part.id, {
       position: add(add(pivot, position), rotateVector(rotation, sub(root.inlet.point, pivot))),
       direction: root.mountAxis,
-      rotation: composeRotation(rotation, prior),
-    };
+      rotation: composeRotation(rotation, scene.items.get(root.runRootId).part.freeStart?.rotation || IDENTITY_ROTATION),
+    }]));
 
     const parts = project.layout.parts.map(part => {
-      const moved = part.id === root.part.id;
-      const adjusted = moved ? { ...part, mount: null, freeStart } : part;
+      const freeStart = placements.get(part.id);
+      const adjusted = freeStart ? { ...part, mount: null, freeStart } : part;
       if (!upstream || part.length?.mode !== "cut") return adjusted;
       // Releasing a socket changes the cut length while leaving the exposed span in place.
-      const removedDepth = moved ? upstream.depth : part.id === upstream.item.part.id ? root.inlet.depth : 0;
+      const removedDepth = freeStart ? upstream.depth : part.id === upstream.item.part.id ? selected.inlet.depth : 0;
       return removedDepth ? { ...adjusted, length: { mode: "cut", value: part.length.value - removedDepth } } : adjusted;
     });
     return { ...project, layout: { ...project.layout, parts } };
@@ -1129,12 +1153,10 @@
     return segments;
   }
 
-  function bounds(scene) {
-    const all = [...scene.items.values()].flatMap(tubesForItem);
-    for (const anchor of scene.anchors.values()) all.push({ points: [anchor.point, ...anchor.ports.map(port => port.point)], radius: 0 });
+  function tubeBounds(tubes) {
     const minimum = [Infinity, Infinity, Infinity];
     const maximum = [-Infinity, -Infinity, -Infinity];
-    for (const tube of all) {
+    for (const tube of tubes) {
       const radius = Math.max(tube.radius, tube.endRadius ?? 0);
       for (const point of tube.points || [tube.point]) {
         for (let i = 0; i < 3; i++) {
@@ -1143,7 +1165,24 @@
         }
       }
     }
-    return all.length ? { minimum, maximum } : { minimum: [-380, -380, -50], maximum: [380, 380, 50] };
+    return tubes.length ? { minimum, maximum } : null;
+  }
+
+  function bounds(scene, boxes = [...scene.items.values()].map(item => tubeBounds(tubesForItem(item)))) {
+    const minimum = [Infinity, Infinity, Infinity];
+    const maximum = [-Infinity, -Infinity, -Infinity];
+    const include = (low, high) => {
+      for (let axis = 0; axis < 3; axis++) {
+        minimum[axis] = Math.min(minimum[axis], low[axis]);
+        maximum[axis] = Math.max(maximum[axis], high[axis]);
+      }
+    };
+    for (const box of boxes) if (box) include(box.minimum, box.maximum);
+    for (const anchor of scene.anchors.values()) {
+      include(anchor.point, anchor.point);
+      for (const port of anchor.ports) include(port.point, port.point);
+    }
+    return Number.isFinite(minimum[0]) ? { minimum, maximum } : { minimum: [-380, -380, -50], maximum: [380, 380, 50] };
   }
 
   function segmentDistance(a, b, c, d) {
@@ -1180,9 +1219,9 @@
   globalThis.Pipework = {
     math, DIRECTIONS, DIRECTION, ORIGIN_DIRECTION, CONNECTIONS, connectionLabel, SHAPES, ATTACHMENT_SHAPES, ORIGIN, TYPES, PROJECT, SCHEMA,
     CATALOG_FIELDS, PORT_FIELDS, PORT_OFFSETS, catalogEntity, catalogPortValue, catalogNameKey, availableCatalogName,
-    IDENTITY_ROTATION, rotateStep, transformProject, DEFAULT_LAYER, COLOUR_DIGITS, isPipeColour, visibleScene,
+    IDENTITY_ROTATION, rotateStep, transformProject, transformRoots, DEFAULT_LAYER, COLOUR_DIGITS, isPipeColour, visibleScene,
     id, clone, key, anchorKey, mountKey, number, mm, roundMm, positionMm, templatePorts, starterSchema, blankProject, exampleProject, compatible, resolveAnchor,
     readSchema, readProject, portPositionMm, portDepthMm, validateSchema, resolve, report, references, removalIds, removeParts, pipeFittingDistance, fittingPipeLengths,
-    tubesForItem, fittingOrientations, fittingPortGroups, bounds, pipeClearances,
+    tubesForItem, tubeBounds, fittingOrientations, fittingPortGroups, bounds, pipeClearances,
   };
 })();

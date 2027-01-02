@@ -128,6 +128,8 @@
   let bindings = Keys.settings(savedKeys);
   let linkedFile = null;
   let recentFile = null;
+  let recoveredDraft = null;
+  const unprotectedEdits = new Map();
   let fileActionPending = false;
   let layoutSession = 0;
   const undoHistory = [];
@@ -223,39 +225,50 @@
     return JSON.stringify({ ...project, shortcuts: bindings }, null, 2) + "\n";
   }
 
-  function fileRecovery(reference) {
-    if (!reference) return null;
+  async function migrateFileRecovery(reference) {
     try {
-      const recovery = JSON.parse(localStorage.getItem(FILE_RECOVERY_STORAGE));
-      return recovery?.token === reference.token && typeof recovery.contents === "string" ? recovery.contents : null;
+      const raw = localStorage.getItem(FILE_RECOVERY_STORAGE);
+      const recovery = JSON.parse(raw);
+      if (typeof recovery?.token !== "string" || typeof recovery.contents !== "string") return;
+      const name = recovery.token === reference?.token ? reference.handle.name : "Earlier project";
+      await Files.saveRecovery({ ...recovery, name, updatedAt: Date.now() });
+      if (localStorage.getItem(FILE_RECOVERY_STORAGE) === raw) localStorage.removeItem(FILE_RECOVERY_STORAGE);
     } catch {
-      return null;
+      // Keep the original copy if migration fails.
     }
-  }
-
-  function clearFileRecovery(reference, contents = fileRecovery(reference)) {
-    if (contents === null || fileRecovery(reference) !== contents) return;
-    try { localStorage.removeItem(FILE_RECOVERY_STORAGE); } catch { /* The project file still contains the saved layout. */ }
   }
 
   function queueProjectFileSave() {
     const file = linkedFile;
-    file.pending = projectFileContents();
-    try { localStorage.setItem(FILE_RECOVERY_STORAGE, JSON.stringify({ token: file.token, contents: file.pending })); }
-    catch { /* Disk saving is still available. */ }
+    const draft = { token: file.token, name: file.handle.name, contents: projectFileContents(), updatedAt: Date.now() };
+    file.pending = draft;
+    unprotectedEdits.set(draft.token, draft);
+    draft.saved = Files.saveRecovery({ ...draft }).then(() => true, () => false).then(saved => {
+      if (saved && unprotectedEdits.get(draft.token) === draft) unprotectedEdits.delete(draft.token);
+      if (file.pending === draft) {
+        file.recoveryFailed = !saved;
+        if (file === linkedFile) renderSaveStatus();
+      }
+      return saved;
+    });
     if (!file.error) flushProjectFile(file);
   }
 
   function flushProjectFile(file) {
     if (file.saving) return file.saving;
     file.saving = (async () => {
-      while (file.pending !== null) {
-        const contents = file.pending;
+      while (file.pending) {
+        const draft = file.pending;
+        const { contents, token } = draft;
+        await draft.saved;
+        if (file.pending !== draft) continue;
         if (contents !== file.contents) await Files.write(file.handle, contents, file.contents);
         file.contents = contents;
-        if (file.pending === contents) {
+        if (file.pending === draft) {
           file.pending = null;
-          clearFileRecovery(file, contents);
+          file.recoveryFailed = false;
+          if (unprotectedEdits.get(token) === draft) unprotectedEdits.delete(token);
+          await Files.clearRecovery(token, contents).catch(() => {});
         }
       }
     })().catch(error => {
@@ -272,10 +285,11 @@
   function renderSaveStatus() {
     const status = $("#save-status");
     const file = linkedFile;
-    status.classList.toggle("warning", file ? !!file.error : !storageWorks);
-    status.title = file ? file.handle.name + (file.error ? " · " + file.error : "") : "Browser project storage";
+    const recoveryWarning = file?.recoveryFailed ? " Browser recovery is unavailable. Use Save project as or Export project to keep these edits." : "";
+    status.classList.toggle("warning", file ? !!file.error || file.recoveryFailed === true : !storageWorks);
+    status.title = file ? file.handle.name + (file.error ? " · " + file.error : "") + recoveryWarning : "Browser project storage";
     status.lastElementChild.textContent = file ?
-      (file.error ? "PC save paused" : file.saving ? "Saving to PC" : "Saved to PC") + " · " + file.handle.name :
+      (file.error ? file.recoveryFailed ? "Edits at risk" : "PC save paused" : file.saving ? "Saving to PC" : "Saved to PC") + " · " + file.handle.name :
       storageWorks ? "Saved in browser" : "Local storage unavailable";
     $('#project-menu [data-action="save-project-as"]').hidden = !file;
   }
@@ -559,7 +573,8 @@
   }
 
   function startTransform() {
-    if (!scene.items.get(selected)?.runRootId) return;
+    const item = scene.items.get(selected);
+    if (!item?.runRootId && !item?.part.endMount) return;
     transformDraft = { scope: "run", position: [0, 0, 0], rotation: M.IDENTITY_ROTATION };
     activeTarget = null;
     $("#inspector-body").scrollTop = 0;
@@ -817,12 +832,13 @@
         message.textContent = errorText(error);
       }
       $('[data-action="apply-transform"]').disabled = !result;
-      const item = scene.items.get(selected);
-      const root = transformDraft.scope === "branch" ? item : scene.items.get(item.runRootId);
-      const mount = root.part.mount;
+      const mounts = M.transformRoots(scene, selected, transformDraft.scope).map(root => root.part.mount).filter(Boolean);
       const warning = $("#transform-connection");
-      warning.hidden = !mount;
-      if (mount) {
+      warning.hidden = !mounts.length;
+      if (mounts.length > 1) {
+        warning.textContent = "Applying releases " + plural(mounts.length, "anchor connection") + ".";
+      } else if (mounts.length) {
+        const [mount] = mounts;
         const source = portName(scene.ports.get(M.mountKey(mount)));
         warning.textContent = mount.partId ? "Applying disconnects this branch at " + source + "." : "Applying releases " + source + ".";
       }
@@ -846,12 +862,12 @@
       if (draftResult) {
         const { item } = draftResult;
         const resultScene = M.visibleScene(draftResult.scene);
+        const geometry = viewport.geometry(resultScene);
         preview = {
-          paths: M.tubesForItem(item),
-          bounds: M.bounds(resultScene),
+          paths: geometry.entries.find(entry => entry.item === item)?.paths || [],
+          bounds: geometry.bounds,
           end: continuationPort(item, resultScene),
-          repositioned: [...resultScene.items.values()].filter(entry => entry !== item)
-            .map(entry => ({ id: entry.part.id, item: entry, paths: M.tubesForItem(entry) })),
+          repositioned: geometry.entries.filter(entry => entry.item !== item),
         };
         if (message) message.hidden = true;
       }
@@ -1007,7 +1023,7 @@
     return '<div class="inspector-card">' +
       entityHeading(entity, pipe ? "pipe" : entity.shape, pipe ? "Pipe" : entity.category, item.label, pipe ? "pipe-type" : entity.category) +
       (entity.description ? '<p class="note">' + html(entity.description) + "</p>" : "") +
-      (fitted ? "" : action("transform", "Transform", "transform", "small transform-entry")) +
+      action("transform", "Transform", "transform", "small transform-entry") +
       layerField(item.layerId, 'data-part-layer') + "</div>" +
       (pipe ? '<section class="inspector-block"><h3>Pipe lengths</h3><div class="field-row">' +
         field("Exposed length", boxNumber("span", item.span, "mm", lengthInput("span"))) +
@@ -1037,7 +1053,7 @@
     })).join("");
     return '<div class="inspector-card">' + entityHeading(item.entity, pipe ? "pipe" : item.entity.shape, "Transform preview", item.label,
       pipe ? "pipe-type" : item.entity.category) + "</div>" +
-      (item.runRootId !== item.part.id ? '<section class="inspector-block">' + field("Move", '<select id="transform-scope">' +
+      (item.runRootId && item.runRootId !== item.part.id ? '<section class="inspector-block">' + field("Move", '<select id="transform-scope">' +
         options([["run", "Connected run"], ["branch", "Selected branch"]], transformDraft.scope) + "</select>") + "</section>" : "") +
       '<p id="transform-connection" class="note warning" hidden></p>' +
       '<section class="inspector-block"><h3>Translate (mm)</h3><div class="field-row three transform-offsets">' + offsets + "</div></section>" +
@@ -2295,6 +2311,7 @@
 
   function resetLayout(next, nextScene = M.resolve(next), file = null) {
     layoutSession++;
+    recoveredDraft = null;
     const resetSelection = () => {
       selected = next.layout.parts[0]?.id || null;
       selectedParts.clear();
@@ -2377,8 +2394,7 @@
       bindings = restoredShortcuts;
       persistShortcuts();
     }
-    if (requestAccess) clearFileRecovery(reference);
-    resetLayout(layoutProject, checked, { ...reference, contents, pending: null, saving: null, error: "" });
+    resetLayout(layoutProject, checked, { handle: reference.handle, token: M.id(), contents, pending: null, saving: null, error: "" });
     projectFileDialog.close();
     return true;
   }
@@ -2406,7 +2422,7 @@
     if (!Files.supported) { $("#project-file").click(); return; }
     useProjectFile(async () => {
       const handle = await Files.open();
-      await readLinkedProject({ handle, token: M.id() });
+      await readLinkedProject({ handle });
     });
   }
 
@@ -2419,14 +2435,21 @@
     useProjectFile(async () => {
       const session = layoutSession;
       const previousFile = linkedFile;
-      const previousReference = previousFile || recentFile;
+      const recovered = recoveredDraft;
       const handle = await Files.saveAs(basename(project.name) + ".projects");
       await previousFile?.saving;
       if (session !== layoutSession) return;
       const contents = projectFileContents();
+      const pending = previousFile?.pending;
+      await pending?.saved;
       await Files.write(handle, contents, null);
       if (session === layoutSession) {
-        clearFileRecovery(previousReference, contents);
+        for (const draft of [pending?.contents === contents ? pending : null, recovered]) {
+          if (!draft) continue;
+          if (unprotectedEdits.get(draft.token) === draft) unprotectedEdits.delete(draft.token);
+          Files.clearRecovery(draft.token, draft.contents).catch(() => {});
+        }
+        recoveredDraft = null;
         linkedFile = { handle, token: M.id(), contents, pending: null, saving: null, error: "" };
         rememberProjectFile(linkedFile);
         if (projectFileContents() !== contents) queueProjectFileSave();
@@ -2457,35 +2480,62 @@
     projectFileDialog.close();
   }
 
-  function recoverProjectFile() {
+  function recoverProjectFile(preferRecent) {
     useProjectFile(async () => {
-      const contents = fileRecovery(recentFile);
-      if (!contents) return;
-      const { layoutProject, checked, restoredShortcuts } = parseProjectFile(contents);
-      if (restoredShortcuts) {
-        bindings = restoredShortcuts;
-        persistShortcuts();
+      const copies = new Map();
+      try {
+        for (const draft of await Files.recoveries()) copies.set(draft.token, draft);
+      } catch (error) {
+        if (!unprotectedEdits.size) throw error;
       }
-      resetLayout(layoutProject, checked);
-      continueInBrowser();
-      toast("Recovered the browser copy. Use Save project file to save it to your PC.");
+      for (const [token, draft] of unprotectedEdits) copies.set(token, draft);
+      const drafts = [...copies.values()].sort((a, b) => b.updatedAt - a.updatedAt);
+      if (!drafts.length) { toast("No unsaved PC project edits to recover."); return; }
+      const choices = drafts.map(draft => [draft.token, draft.name + " · " + new Date(draft.updatedAt).toLocaleString()]);
+      const preferred = preferRecent && drafts.find(draft => draft.token === recentFile?.token);
+      const saveAction = Files.supported ? "Save project file" : "Export project";
+      showSmall("Recover unsaved edits", field("Recovery copy", '<select name="recovery" autofocus>' +
+        options(choices, (preferred || drafts[0]).token) + "</select>") +
+        '<p class="note">The recovery copy opens in the editor. Save it to your PC with ' + saveAction + '.</p>', "Recover copy", form => {
+        const draft = drafts.find(entry => entry.token === form.elements.namedItem("recovery").value);
+        const { layoutProject, checked, restoredShortcuts } = parseProjectFile(draft.contents);
+        if (restoredShortcuts) {
+          bindings = restoredShortcuts;
+          persistShortcuts();
+        }
+        resetLayout(layoutProject, checked);
+        recoveredDraft = draft;
+        continueInBrowser();
+        toast("Recovered " + draft.name + ".");
+      });
     });
   }
 
+  window.addEventListener("beforeunload", event => {
+    if (!unprotectedEdits.size) return;
+    event.preventDefault();
+    event.returnValue = true;
+  });
+
   async function restoreProjectFile() {
+    const initialProject = project;
+    try {
+      recentFile = await Files.reference();
+      await migrateFileRecovery(recentFile);
+    } catch { /* The file picker can still link a project for this tab. */ }
     if (!Files.supported) {
       for (const action of ["open-project-file", "save-project-file"]) {
         $('#project-menu [data-action="' + action + '"]').hidden = true;
       }
       return;
     }
-    const initialProject = project;
     try {
       if (localStorage.getItem(FILE_MODE_STORAGE) === "browser") return;
     } catch { /* File access can still work without browser storage. */ }
-    try { recentFile = await Files.reference(); } catch { /* The file picker can still link a project for this tab. */ }
+    let recovery = false;
+    try { recovery = !!recentFile && await Files.hasRecovery(recentFile.token); }
+    catch { /* Disk access is still available. */ }
     if (fileActionPending || project !== initialProject || document.querySelector("dialog[open]")) return;
-    const recovery = fileRecovery(recentFile);
     if (recentFile && !recovery) {
       try {
         if (await recentFile.handle.queryPermission(Files.permission) === "granted" && project === initialProject && !fileActionPending) {
@@ -2700,7 +2750,7 @@
         break;
       case "open-project-file": openProjectFile(); break;
       case "reopen-project-file": useProjectFile(() => readLinkedProject(recentFile)); break;
-      case "recover-project-file": recoverProjectFile(); break;
+      case "recover-project-file": recoverProjectFile(projectFileDialog.open); break;
       case "continue-browser": continueInBrowser(); break;
       case "save-project-file": saveProjectFile(); break;
       case "save-project-as": saveProjectAs(); break;

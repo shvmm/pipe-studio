@@ -78,10 +78,12 @@ positions as long as the pair stays aligned and within stock.
 Select a pipe or fitting and choose **Transform** in the inspector. Enter
 whole-millimeter X, Y, and Z offsets and rotate in 45° steps around the marked
 pipe start or fitting inlet. Review the preview, then choose **Apply transform**.
-The connected run moves by default. **Selected branch** releases its upstream
-connection and moves the selected component and everything downstream. A run
-that starts at an anchor releases its anchor port when transformed. Transforms
-support undo and are saved in project files.
+The connected run moves by default, including runs joined by fitted pipes.
+Those pipes keep their exposed and cut lengths. **Selected branch** releases its
+upstream connection and moves the selected component and everything downstream.
+If a fitted pipe joins the branch to the rest of the run, move the connected
+run or remove that pipe first. A transform releases any anchor ports used by
+the parts it moves. Transforms support undo and are saved in project files.
 
 ## Remove parts
 
@@ -166,6 +168,11 @@ allow read and write access. Choose **Save current as** to create a project
 file from the current layout. Edits and shortcut changes then save back to
 the linked file, and the status bar shows its name and save status. The
 browser may ask for permission again when reopening the file.
+
+If the file has changed on disk, autosave pauses with the disk version intact.
+Open **Recover unsaved edits** in the project menu to retrieve a pending copy,
+even after switching to another project or reloading. Save the recovered
+layout to your PC from the editor.
 
 Use **Save project as** to switch to a new file, or **Export project** to
 download a separate copy. Choose **Continue in browser** to use the browser

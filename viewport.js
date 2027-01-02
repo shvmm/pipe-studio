@@ -58,7 +58,7 @@
     const scaleAt = z => distance ? scale * distance / Math.max(near, distance - z) : scale;
     const screenOffset = (px, py) => add(mul(right, (px - x) / scale), mul(up, (y - py) / scale));
     return {
-      ...orientation, eye, distance, near, far, depth, scaleAt,
+      ...orientation, eye, distance, near, far, depth, scale, scaleAt,
       point(world) {
         const local = sub(world, center);
         const z = dot(local, view);
@@ -69,6 +69,34 @@
         return add(add(center, mul(view, distance - fromEye)), mul(screenOffset(px, py), distance ? fromEye / distance : 1));
       },
     };
+  }
+
+  function overlapsViewport(camera, box, width, height) {
+    if (!box) return false;
+    const center = camera.point(box.center);
+    const extent = axis => box.halfSize.reduce((sum, radius, i) => sum + radius * Math.abs(axis[i]), 0);
+    const pad = 8;
+    if (!camera.eye) {
+      const dx = extent(camera.right) * camera.scale, dy = extent(camera.up) * camera.scale;
+      return center[0] + dx >= -pad && center[0] - dx <= width + pad &&
+        center[1] + dy >= -pad && center[1] - dy <= height + pad;
+    }
+
+    // Projected box edges are straight on either side of the near-plane clamp.
+    if (Math.abs(camera.distance - camera.near - center[2]) <= extent(camera.view)) return true;
+    let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+    for (const x of [-1, 1]) {
+      for (const y of [-1, 1]) {
+        for (const z of [-1, 1]) {
+          const [px, py] = camera.point(add(box.center, [x * box.halfSize[0], y * box.halfSize[1], z * box.halfSize[2]]));
+          left = Math.min(left, px);
+          right = Math.max(right, px);
+          top = Math.min(top, py);
+          bottom = Math.max(bottom, py);
+        }
+      }
+    }
+    return right >= -pad && left <= width + pad && bottom >= -pad && top <= height + pad;
   }
 
   function workPlaneAxis(view) {
@@ -129,17 +157,13 @@
     return samples;
   }
 
-  function tubeFaces(tube, camera, output, variant) {
-    const colour = tube.colour && [...tube.colour.slice(1)].map(digit => parseInt(digit, 16) * 17);
-    const start = tube.points?.[0] || tube.point;
-    const sides = tube.radius * camera.scaleAt(camera.depth(start)) > 2 ? 12 : 8;
-    if (!tube.points) {
-      const center = camera.point(tube.point);
-      output.push({ depth: center[2] - tube.radius * 0.3, center, radius: tube.radius * camera.scaleAt(center[2]), style: tube.style, variant });
-      return;
-    }
+  const meshes = new WeakMap();
+
+  function tubeMesh(tube, sides) {
+    let bySides = meshes.get(tube);
+    if (!bySides) meshes.set(tube, bySides = new Map());
+    if (bySides.has(sides)) return bySides.get(sides);
     const samples = splineSamples(tube);
-    if (samples.length < 2) return;
     const rings = [];
     let side = null;
     let startTangent;
@@ -159,30 +183,54 @@
         const angle = j * 2 * Math.PI / sides;
         const normal = add(mul(side, Math.cos(angle)), mul(up, Math.sin(angle)));
         normals.push(normal);
-        points.push(camera.point(add(samples[i], mul(normal, radius))));
+        points.push(add(samples[i], mul(normal, radius)));
       }
       rings.push({ points, normals });
     }
-    const face = (points, normal, towardEye, style = tube.style, inner = null) => {
+    const bands = rings.slice(1).map((current, i) => {
+      const previous = rings[i];
+      return current.normals.map((normal, j) => {
+        const next = (j + 1) % sides;
+        const average = mul(add(add(previous.normals[j], previous.normals[next]), add(normal, current.normals[next])), 0.25);
+        return { normal: average, light: dot(average, LIGHT) };
+      });
+    });
+    const colour = tube.colour && [...tube.colour.slice(1)].map(digit => parseInt(digit, 16) * 17);
+    const mesh = { samples, rings: rings.map(ring => ring.points), bands, startTangent, endTangent, colour };
+    bySides.set(sides, mesh);
+    return mesh;
+  }
+
+  function tubeFaces(tube, camera, output, variant) {
+    if (!tube.points) {
+      const center = camera.point(tube.point);
+      output.push({ depth: center[2] - tube.radius * 0.3, center, radius: tube.radius * camera.scaleAt(center[2]), style: tube.style, variant });
+      return;
+    }
+    const sides = tube.radius * camera.scaleAt(camera.depth(tube.points[0])) > 2 ? 12 : 8;
+    const { samples, rings, bands, startTangent, endTangent, colour } = tubeMesh(tube, sides);
+    if (samples.length < 2) return;
+    const projected = rings.map(ring => ring.map(camera.point));
+    const face = (points, normal, towardEye, style = tube.style, inner = null, light = dot(normal, LIGHT)) => {
       if (dot(normal, towardEye) < -0.015) return;
       output.push({
         points, inner, variant, style, colour,
         depth: points.reduce((sum, point) => sum + point[2], 0) / points.length,
-        light: dot(normal, LIGHT),
+        light,
       });
     };
-    for (let i = 1; i < rings.length; i++) {
-      const previous = rings[i - 1];
-      const current = rings[i];
+    for (let i = 1; i < projected.length; i++) {
+      const previous = projected[i - 1];
+      const current = projected[i];
       const towardEye = camera.eye ? unit(sub(camera.eye, lerp(samples[i - 1], samples[i], 0.5))) : camera.view;
       for (let j = 0; j < sides; j++) {
         const next = (j + 1) % sides;
-        const normal = mul(add(add(previous.normals[j], previous.normals[next]), add(current.normals[j], current.normals[next])), 0.25);
-        face([previous.points[j], previous.points[next], current.points[next], current.points[j]], normal, towardEye);
+        const { normal, light } = bands[i - 1][j];
+        face([previous[j], previous[next], current[next], current[j]], normal, towardEye, tube.style, null, light);
       }
     }
     const cap = (index, normal) => {
-      const rim = rings[index].points;
+      const rim = projected[index];
       const towardEye = camera.eye ? unit(sub(camera.eye, samples[index])) : camera.view;
       if (!tube.hollow) {
         face(rim, normal, towardEye);
@@ -205,6 +253,12 @@
     ctx.lineWidth = width;
     ctx.strokeStyle = color;
     ctx.stroke();
+  }
+
+  function tracePolygon(ctx, points) {
+    ctx.moveTo(points[0][0], points[0][1]);
+    for (let i = 1; i < points.length; i++) ctx.lineTo(points[i][0], points[i][1]);
+    ctx.closePath();
   }
 
   function circle(ctx, x, y, radius, fill, line, width = 1) {
@@ -264,9 +318,26 @@
       this.perspective = false;
       [this.azimuth, this.elevation] = VIEWS.iso;
       this.pointers = new Map();
+      this.entries = new WeakMap();
       this.needsFit = true;
       this.bindInput();
       new ResizeObserver(() => this.resize()).observe(this.container);
+    }
+
+    geometry(scene) {
+      const entries = [...scene.items.values()].map(item => {
+        let entry = this.entries.get(item);
+        if (!entry) {
+          const paths = M.tubesForItem(item);
+          const bounds = M.tubeBounds(paths);
+          const box = bounds && { center: lerp(bounds.minimum, bounds.maximum, 0.5),
+            halfSize: mul(sub(bounds.maximum, bounds.minimum), 0.5) };
+          entry = { id: item.part.id, item, paths, box, bounds };
+          this.entries.set(item, entry);
+        }
+        return entry;
+      });
+      return { entries, bounds: M.bounds(scene, entries.map(entry => entry.bounds)) };
     }
 
     resize() {
@@ -292,8 +363,9 @@
       const occupied = !placing && !positioningAnchor && !transformPivot ? this.occupiedPortMarkers() : [];
       this.portMarkers = [...occupied, ...scene.targets.filter(port => !port.anchor), ...scene.targets.filter(port => port.anchor)];
       this.canvas.dataset.positioningAnchor = String(!!positioningAnchor);
-      this.paths = [...scene.items.values()].map(item => ({ id: item.part.id, item, paths: M.tubesForItem(item) }));
-      this.modelBounds = M.bounds(scene);
+      const { entries, bounds } = this.geometry(scene);
+      this.paths = entries;
+      this.modelBounds = bounds;
       if (this.needsFit || (!scene.items.size && preview)) this.fit();
       this.queue();
     }
@@ -427,6 +499,7 @@
       const model = this.preview?.repositioned || this.paths;
       for (const entry of model) {
         const selected = entry.id && (entry.id === this.selected || this.selectedParts?.has(entry.id));
+        if (!(selected && camera.eye) && !overlapsViewport(camera, entry.box, this.width, this.height)) continue;
         for (const tube of entry.paths) {
           if (selected && tube.points) {
             const points = tube.points.map(camera.point);
@@ -480,11 +553,8 @@
         const shade = face.style === "interior" ? 0.28 : 0.73 + 0.38 * Math.max(-0.2, face.light);
         const color = `rgb(${base.map(value => Math.min(255, Math.round(value * shade))).join(" ")})`;
         ctx.beginPath();
-        for (const polygon of [face.points, face.inner].filter(Boolean)) {
-          ctx.moveTo(polygon[0][0], polygon[0][1]);
-          for (const [x, y] of polygon.slice(1)) ctx.lineTo(x, y);
-          ctx.closePath();
-        }
+        tracePolygon(ctx, face.points);
+        if (face.inner) tracePolygon(ctx, face.inner);
         ctx.fillStyle = color;
         ctx.fill("evenodd");
         ctx.strokeStyle = color;
