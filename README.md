@@ -191,7 +191,12 @@ its host's **Connections** to inspect it, move it to a layer, or remove it.
 
 Choose **Export layered PDF** from the project menu. The exported report lists
 open ports and the cut list. The drawing includes isometric, top, front, and
-side views. A PDF reader with a Layers panel can toggle pipes, fittings,
-attachments, and dimensions. The component schedule includes fitting and
-attachment counts. Stock totals allocate one stock length for each planned
-pipe cut. You can continue editing the layout after export.
+side views and uses the pipe colours assigned in the layout. In a PDF reader's
+Layers panel, **Project layers** lists the named layers with the same initial
+visibility as the layout. Switching a layer also switches its port markers
+and dimension labels. **Drawing controls** toggles pipes, fittings,
+attachments, and dimensions across all project layers.
+
+The component schedule counts the whole project. Stock totals allocate one
+stock length per planned pipe cut. You can continue editing the layout after
+export.

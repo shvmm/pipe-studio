@@ -12,7 +12,8 @@
   const TEAL = [0.12, 0.55, 0.50];
   const BLUE = [0.24, 0.37, 0.53];
   const BRASS = [0.64, 0.38, 0.15];
-  const LAYERS = { Pipes: "Pipes", Fittings: "Fittings", Attachments: "Attachments", Dimensions: "Dimensions and ports" };
+  const DRAWING_CONTROLS = { pipe: "Pipes", fitting: "Fittings", attachment: "Attachments", dimensions: "Dimensions and ports" };
+  const COMPONENT_COLOURS = { pipe: TEAL, fitting: BLUE, attachment: BRASS };
   const WINDOWS1252 = new Map([...("€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008dŽ\u008f\u0090‘’“”•–—˜™š›œ\u009džŸ")].map((letter, index) => [letter, 128 + index]));
   const ascii = new TextEncoder();
   const n = value => Number(value.toFixed(3));
@@ -28,8 +29,33 @@
     }).join("") + ")";
   }
 
-  function unicodeTitle(value) {
+  function unicodeText(value) {
     return "<FEFF" + value.split("").map(letter => letter.charCodeAt(0).toString(16).padStart(4, "0")).join("") + ">";
+  }
+
+  function drawingLayers(writer, scene) {
+    const group = name => writer.add("<< /Type /OCG /Name " + unicodeText(name) + " >>") + " 0 R";
+    const layers = new Map([...scene.layers.values()].map((layer, index) =>
+      [layer.id, { index, ref: group(layer.name), visible: layer.visible }]));
+    const controls = new Map(Object.entries(DRAWING_CONTROLS).map(([kind, name]) => [kind, group(name)]));
+    const layerRefs = [...layers.values()].map(layer => layer.ref).join(" ");
+    const controlRefs = [...controls.values()].join(" ");
+    const hidden = [...layers.values()].filter(layer => !layer.visible).map(layer => layer.ref).join(" ");
+    const configuration = "/OCProperties << /OCGs [" + layerRefs + " " + controlRefs +
+      "] /D << /Name (Layout layers) /BaseState /ON /OFF [" + hidden + "] /Order [[(Project layers) " +
+      layerRefs + "] [(Drawing controls) " + controlRefs + "]] >> >>";
+    const properties = new Map();
+    function property(kind, layerId) {
+      const layer = layers.get(layerId);
+      const name = kind + layer.index;
+      if (!properties.has(name)) {
+        // The named layer and the matching drawing control must both be visible.
+        const membership = writer.add("<< /Type /OCMD /OCGs [" + layer.ref + " " + controls.get(kind) + "] /P /AllOn >>");
+        properties.set(name, membership);
+      }
+      return name;
+    }
+    return { configuration, properties, property };
   }
 
   class PdfWriter {
@@ -175,7 +201,7 @@
     };
   }
 
-  function figure(sheet, figures, scene, rectangle, view, label, annotated) {
+  function figure(sheet, figures, scene, layers, rectangle, view, label, annotated) {
     const [x, y, width, height] = rectangle;
     sheet.rect(x, y, width, height, [1, 1, 1], RULE);
     sheet.rect(x + 1, y + 1, width - 2, 24, PALE);
@@ -187,54 +213,68 @@
     }
     const camera = projectInFrame(tubes, M.cameraViews[view], x + 24, y + 38, width - 48, height - 56);
     sheet.clip(x + 2, y + 25, width - 4, height - 27, () => {
-      for (const [group, hue] of [["Pipes", TEAL], ["Fittings", BLUE], ["Attachments", BRASS]]) {
-        sheet.layer(group, () => {
-          for (const { tubes } of figures[group]) {
+      for (const entries of Object.values(figures)) {
+        for (const { item, tubes, hue, customColour } of entries) {
+          sheet.layer(layers.property(item.part.kind, item.layerId), () => {
             for (const tube of tubes) {
               const strokeWidth = Math.min(16, Math.max(1.15, tube.radius * 2 * camera.scale));
               if (tube.point) sheet.dot(...camera.point(tube.point), strokeWidth / 2, hue);
-              else sheet.polyline(tube.points.map(camera.point), hue, strokeWidth);
+              else {
+                const points = tube.points.map(camera.point);
+                if (customColour) sheet.polyline(points, MUTED, strokeWidth + 0.9);
+                sheet.polyline(points, hue, strokeWidth);
+              }
             }
-          }
-        });
+          });
+        }
       }
-      sheet.layer("Dimensions", () => {
-        for (const port of scene.open) {
+      for (const port of scene.open) {
+        sheet.layer(layers.property("dimensions", port.item.layerId), () => {
           const [u, v] = camera.point(port.point);
           sheet.dot(u, v, annotated ? 3.5 : 2.25, TEAL);
           sheet.dot(u, v, annotated ? 1.7 : 1, [1, 1, 1]);
-        }
-        if (!annotated) return;
-        const labels = [];
-        for (const { item } of [...figures.Pipes, ...figures.Fittings]) {
-          const pipe = item.part.kind === "pipe";
-          const position = pipe ? lerp(item.ports[0].point, item.ports[1].point, 0.5) : item.center;
-          const [u, v] = camera.point(position);
-          const text = pipe ? item.label + " · " + M.mm(item.span) : item.label;
-          const w = text.length * 5.0 + 9;
-          const left = Math.min(x + width - w - 7, Math.max(x + 7, u - w / 2));
-          const preferred = [v - 22, v + 25, v - 41, v + 44];
-          const baseline = preferred.find(candidate => candidate > y + 38 && candidate < y + height - 8 &&
-            !labels.some(other => Math.abs(other.baseline - candidate) < 13 && other.left < left + w && other.left + other.w > left));
-          if (baseline === undefined) continue;
-          labels.push({ baseline, left, w });
+        });
+      }
+      if (!annotated) return;
+      const labels = [];
+      const parts = [...figures.pipe, ...figures.fitting];
+      // Give labels on initially visible layers priority when views are crowded.
+      const visible = item => scene.layers.get(item.layerId).visible;
+      parts.sort((a, b) => Number(visible(b.item)) - Number(visible(a.item)));
+      for (const { item } of parts) {
+        const pipe = item.part.kind === "pipe";
+        const position = pipe ? lerp(item.ports[0].point, item.ports[1].point, 0.5) : item.center;
+        const [u, v] = camera.point(position);
+        const text = pipe ? item.label + " · " + M.mm(item.span) : item.label;
+        const w = text.length * 5.0 + 9;
+        const left = Math.min(x + width - w - 7, Math.max(x + 7, u - w / 2));
+        const preferred = [v - 22, v + 25, v - 41, v + 44];
+        const baseline = preferred.find(candidate => candidate > y + 38 && candidate < y + height - 8 &&
+          !labels.some(other => Math.abs(other.baseline - candidate) < 13 && other.left < left + w && other.left + other.w > left));
+        if (baseline === undefined) continue;
+        labels.push({ baseline, left, w });
+        sheet.layer(layers.property("dimensions", item.layerId), () => {
           const sign = Math.sign(baseline - v);
           sheet.polyline([[u, v + sign * 3], [u, baseline + (sign < 0 ? 3 : -9)]], RULE, 0.75);
           sheet.rect(left, baseline - 9, w, 13, [1, 1, 1], RULE);
           sheet.text(left + 4, baseline, text, 8, INK, true);
-        }
-      });
+        });
+      }
     });
   }
 
-  function drawingPage(sheet, project, scene, report) {
+  function drawingPage(sheet, project, scene, report, layers) {
     header(sheet, project, "Layout drawing");
-    const figures = { Pipes: [], Fittings: [], Attachments: [] };
-    const groups = { pipe: "Pipes", fitting: "Fittings", attachment: "Attachments" };
-    for (const item of scene.items.values()) figures[groups[item.part.kind]].push({ item, tubes: M.tubesForItem(item) });
-    figure(sheet, figures, scene, [40, 84, 490, 367], "iso", "Isometric", true);
+    const figures = { pipe: [], fitting: [], attachment: [] };
+    for (const item of scene.items.values()) {
+      const { kind, colour } = item.part;
+      const customColour = kind === "pipe" && colour;
+      const hue = customColour ? [...colour.slice(1)].map(digit => parseInt(digit, 16) / 15) : COMPONENT_COLOURS[kind];
+      figures[kind].push({ item, tubes: M.tubesForItem(item), hue, customColour });
+    }
+    figure(sheet, figures, scene, layers, [40, 84, 490, 367], "iso", "Isometric", true);
     for (const [index, [view, label]] of [["top", "Top"], ["front", "Front"], ["side", "Side"]].entries()) {
-      figure(sheet, figures, scene, [543, 84 + index * 123, 259, 121], view, label, false);
+      figure(sheet, figures, scene, layers, [543, 84 + index * 123, 259, 121], view, label, false);
     }
     const metrics = [
       [M.mm(report.cut), "Total pipe cut length"], [M.mm(report.stock), "Total stock length"],
@@ -246,7 +286,7 @@
       sheet.text(x + 11, 486, value, 16, INK, true);
       sheet.text(x + 11, 501, label, 9, MUTED);
     });
-    const legend = [[TEAL, "Pipes"], [BLUE, "Fittings"], [BRASS, "Attachments"]];
+    const legend = [[TEAL, "Default pipe"], [BLUE, "Fittings"], [BRASS, "Attachments"]];
     legend.forEach(([hue, label], index) => {
       const x = 45 + index * 102;
       sheet.polyline([[x, 534], [x + 14, 534]], hue, 4);
@@ -312,24 +352,22 @@
     const pages = writer.add();
     const regular = writer.add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
     const bold = writer.add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
-    const layerReferences = Object.entries(LAYERS).map(([key, name]) => [key, writer.add("<< /Type /OCG /Name " + pdfText(name) + " >>")]);
-    const references = layerReferences.map(([, reference]) => reference + " 0 R").join(" ");
-    const props = layerReferences.map(([name, reference]) => "/" + name + " " + reference + " 0 R").join(" ");
+    const layers = drawingLayers(writer, scene);
     const summary = M.report(scene);
     const drawing = new Sheet(writer);
-    drawingPage(drawing, project, scene, summary);
+    drawingPage(drawing, project, scene, summary, layers);
+    const props = [...layers.properties].map(([name, reference]) => "/" + name + " " + reference + " 0 R").join(" ");
     const sheets = [drawing, ...schedulePages(writer, project, scene, summary)];
     const children = sheets.map((sheet, index) => {
       footer(sheet, index + 1, sheets.length);
       const stream = writer.stream(sheet.commands.join("\n"));
       return writer.add("<< /Type /Page /Parent " + pages + " 0 R /MediaBox [0 0 " + WIDTH + " " + HEIGHT + "] /Resources << /Font << /R " +
-        regular + " 0 R /B " + bold + " 0 R >> /Properties << " + props + " >> /XObject << " + sheet.images.join(" ") +
+        regular + " 0 R /B " + bold + " 0 R >>" + (index === 0 ? " /Properties << " + props + " >>" : "") + " /XObject << " + sheet.images.join(" ") +
         " >> >> /Contents " + stream + " 0 R >>");
     });
     writer.set(pages, "<< /Type /Pages /Count " + children.length + " /Kids [" + children.map(id => id + " 0 R").join(" ") + "] >>");
-    writer.set(root, "<< /Type /Catalog /Pages " + pages + " 0 R /OCProperties << /OCGs [" + references +
-      "] /D << /Name (Layout layers) /BaseState /ON /Order [" + references + "] >> >> >>");
-    const info = writer.add("<< /Title " + unicodeTitle(project.name) + " /Creator (Pipework Studio) >>");
+    writer.set(root, "<< /Type /Catalog /Pages " + pages + " 0 R " + layers.configuration + " >>");
+    const info = writer.add("<< /Title " + unicodeText(project.name) + " /Creator (Pipework Studio) >>");
     return writer.write(root, info);
   }
 
